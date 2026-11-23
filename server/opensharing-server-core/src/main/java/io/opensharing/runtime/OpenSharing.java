@@ -5,7 +5,6 @@ import io.opensharing.asset.SharedDataObjectEntity;
 import io.opensharing.asset.SharedDataObjectStore;
 import io.opensharing.asset.schema.ProtocolSchemas;
 import io.opensharing.asset.share.ProtocolShares;
-import io.opensharing.asset.table.ProtocolIcebergCatalog;
 import io.opensharing.asset.table.ProtocolTables;
 import io.opensharing.asset.volume.ProtocolVolumes;
 import io.opensharing.asset.table.delta.DeltaKernel;
@@ -43,7 +42,6 @@ public final class OpenSharing {
   private final ProtocolSchemas protocolSchemas;
   private final ProtocolTables protocolTables;
   private final ProtocolVolumes protocolVolumes;
-  private final ProtocolIcebergCatalog protocolIcebergCatalog;
 
   private OpenSharing(
       CatalogConnector catalog,
@@ -80,7 +78,6 @@ public final class OpenSharing {
             protocolShares,
             objectStore);
     this.protocolVolumes = new ProtocolVolumes(catalog, serverId, protocolShares, objectStore);
-    this.protocolIcebergCatalog = new ProtocolIcebergCatalog(protocolShares, objectStore);
   }
 
   public static Builder builder() {
@@ -142,11 +139,6 @@ public final class OpenSharing {
   /** The volumes recipients see in their shares through the sharing protocol. */
   public ProtocolVolumes protocolVolumes() {
     return protocolVolumes;
-  }
-
-  /** What recipients read in their shares through the Iceberg REST catalog. */
-  public ProtocolIcebergCatalog protocolIcebergCatalog() {
-    return protocolIcebergCatalog;
   }
 
   public static final class Builder {
