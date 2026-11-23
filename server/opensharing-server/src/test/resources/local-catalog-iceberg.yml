@@ -39,3 +39,7 @@ assets:
     storageLocation: ${tables}respelled/
     format: iceberg
     metadataLocation: ${tablesFileUri}respelled/metadata/00001.metadata.json
+  - identifier: main.lake.vanishing
+    storageLocation: ${tables}vanishing/
+    format: iceberg
+    metadataLocation: ${tables}vanishing/metadata/00001.metadata.json
