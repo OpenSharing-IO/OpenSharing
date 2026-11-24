@@ -9,6 +9,7 @@ import io.opensharing.catalog.AssetLocation;
 import io.opensharing.catalog.AssetType;
 import io.opensharing.catalog.CatalogConnector;
 import io.opensharing.catalog.CredentialRequest;
+import io.opensharing.catalog.ResolveOptions;
 import io.opensharing.catalog.ResolvedAsset;
 import io.opensharing.catalog.StorageOperation;
 import io.opensharing.exception.CatalogException;
@@ -116,7 +117,8 @@ public class ProtocolVolumes {
         sharedObjects.findByAlias(share, AssetType.VOLUME, schemaAlias, volumeAlias);
     if (sharedVolume.isPresent()) {
       Optional<ResolvedAsset> catalogVolume =
-          SharedAssetResolver.resolveForRecipient(catalog, serverId, share, sharedVolume.get());
+          SharedAssetResolver.resolveForRecipient(
+              catalog, serverId, share, sharedVolume.get(), ResolveOptions.DEFAULT);
       if (catalogVolume.isPresent()) {
         return new SharedVolume(sharedVolume.get().getSourceAssetId(), catalogVolume.get());
       }
