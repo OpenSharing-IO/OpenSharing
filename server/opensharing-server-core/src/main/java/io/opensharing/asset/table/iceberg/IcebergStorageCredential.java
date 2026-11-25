@@ -121,6 +121,39 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
     return new IcebergStorageCredential(prefix, config);
   }
 
+  /** Legacy loadTable config, including the refresh endpoint when the credential can expire. */
+  public Map<String, String> configWithRefreshEndpoint(String endpoint) {
+    Map<String, String> result = new LinkedHashMap<>(config);
+    if (config.containsKey(S3_SESSION_TOKEN)
+        && config.containsKey(S3_SESSION_TOKEN_EXPIRES_AT_MS)) {
+      result.put("client.refresh-credentials-endpoint", endpoint);
+    } else if (config.containsKey(GCS_OAUTH2_TOKEN)
+        && config.containsKey(GCS_OAUTH2_TOKEN_EXPIRES_AT)) {
+      result.put("gcs.oauth2.refresh-credentials-endpoint", endpoint);
+    } else if (config.keySet().stream()
+        .anyMatch(key -> key.startsWith(ADLS_SAS_TOKEN_EXPIRES_AT_MS))) {
+      result.put("adls.refresh-credentials-endpoint", endpoint);
+    }
+    return Map.copyOf(result);
+  }
+
+  /**
+   * Legacy loadTable config, for clients that read only it: the properties of all {@code
+   * credentials}, most specific first, and the first credential's refresh endpoint. A property two
+   * credentials both set, such as S3's single access key, keeps the most specific credential's
+   * value. Properties keyed by storage account, such as Azure's {@code adls.sas-token.<account>},
+   * are kept for every account, so such a client also reads the table's files in other accounts.
+   */
+  public static Map<String, String> legacyConfig(
+      List<IcebergStorageCredential> credentials, String endpoint) {
+    Map<String, String> result = new LinkedHashMap<>();
+    for (IcebergStorageCredential credential : credentials) {
+      credential.config().forEach(result::putIfAbsent);
+    }
+    credentials.get(0).configWithRefreshEndpoint(endpoint).forEach(result::putIfAbsent);
+    return Map.copyOf(result);
+  }
+
   private static void s3(Map<String, String> config, StorageCredentials minted, String expiresAt) {
     config.put(S3_ACCESS_KEY_ID, minted.require(StorageCredentials.ACCESS_KEY_ID));
     config.put(S3_SECRET_ACCESS_KEY, minted.require(StorageCredentials.SECRET_ACCESS_KEY));

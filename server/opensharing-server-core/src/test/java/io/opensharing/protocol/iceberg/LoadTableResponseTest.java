@@ -22,7 +22,7 @@ class LoadTableResponseTest {
             azure("abfss://data@root.dfs.core.windows.net/table/", "root-sas"),
             azure("abfss://data@aux.dfs.core.windows.net/files/", "aux-sas"));
 
-    Map<String, String> config = LoadTableResponse.legacyConfig(credentials);
+    Map<String, String> config = IcebergStorageCredential.legacyConfig(credentials, "path");
 
     // A client that reads only config finds a token for each account, by host and by name.
     assertEquals("root-sas", config.get("adls.sas-token.root.dfs.core.windows.net"));
@@ -30,8 +30,9 @@ class LoadTableResponseTest {
     assertEquals("root-sas", config.get("adls.sas-token.root"));
     assertEquals("aux-sas", config.get("adls.sas-token.aux"));
     // It holds every property of both credentials.
-    assertEquals(
-        credentials.get(0).config().size() + credentials.get(1).config().size(), config.size());
+    credentials.forEach(
+        credential ->
+            credential.config().forEach((key, value) -> assertEquals(value, config.get(key))));
   }
 
   @Test
@@ -40,11 +41,14 @@ class LoadTableResponseTest {
     List<IcebergStorageCredential> credentials =
         List.of(s3("s3://bucket/table/", "table-key"), s3("s3://bucket/", "bucket-key"));
 
-    Map<String, String> config = LoadTableResponse.legacyConfig(credentials);
+    Map<String, String> config = IcebergStorageCredential.legacyConfig(credentials, "path");
 
     // config has S3's single key pair, the table's own.
     assertEquals("table-key", config.get("s3.access-key-id"));
-    assertEquals(credentials.get(0).config(), config);
+    credentials
+        .get(0)
+        .config()
+        .forEach((key, value) -> assertEquals(value, config.get(key), key));
   }
 
   private static IcebergStorageCredential azure(String prefix, String sasToken) {
