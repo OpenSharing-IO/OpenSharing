@@ -36,7 +36,8 @@ public final class OpenSharingRecipientApi {
             new OpenSharingProtocolService(
                 openSharing.protocolShares(),
                 openSharing.protocolSchemas(),
-                openSharing.protocolTables()));
+                openSharing.protocolTables(),
+                openSharing.protocolVolumes()));
     protocol(host, openSharing.protocolBasePath(), errors, tokens)
         .build(new DeltaSharingProtocolService(openSharing.protocolTables()));
     host.annotatedService()

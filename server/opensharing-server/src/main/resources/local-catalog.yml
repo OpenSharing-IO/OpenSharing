@@ -86,6 +86,10 @@ assets:
     storageLocation: s3://test/main.hr.salaries/
     format: delta
 
+  - identifier: main.hr.documents
+    type: VOLUME
+    storageLocation: s3://test/main.hr.documents/
+
   - identifier: main.ops.people
     type: TABLE
     attributes:
