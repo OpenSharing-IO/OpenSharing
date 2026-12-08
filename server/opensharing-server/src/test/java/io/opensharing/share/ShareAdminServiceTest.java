@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.opensharing.TestServer;
 import io.opensharing.TestServer.Response;
 import io.opensharing.http.ErrorCodes;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -269,19 +270,19 @@ class ShareAdminServiceTest {
 
   @Test
   void rejectsUnsupportedAssetTypes() {
-    // VOLUME is not a type a share can hold.
     createShare("edge-volume");
-    Response volume =
-        update("edge-volume", "ADD", "{\"name\":\"main.sales.orders\",\"type\":\"VOLUME\"}");
-    assertInvalid(volume);
+    Response unknown =
+        update("edge-volume", "ADD", "{\"name\":\"main.sales.orders\",\"type\":\"MODEL\"}");
+    assertInvalid(unknown);
     assertEquals(
-        "updates[0].dataObject.type must be one of [TABLE, SCHEMA]",
-        volume.body().path("message").asText());
+        "updates[0].dataObject.type must be one of [TABLE, SCHEMA, VOLUME]",
+        unknown.body().path("message").asText());
 
-    // A share holds tables, not whole schemas.
+    // A share holds tables and volumes, not whole schemas.
     Response schema = update("edge-volume", "ADD", "{\"name\":\"main.sales\",\"type\":\"SCHEMA\"}");
     assertInvalid(schema);
-    assertEquals("dataObject.type must be TABLE", schema.body().path("message").asText());
+    assertEquals(
+        "dataObject.type must be TABLE or VOLUME", schema.body().path("message").asText());
   }
 
   @Test
@@ -308,6 +309,31 @@ class ShareAdminServiceTest {
             "ADD",
             "{\"name\":\"Main.Sales.Orders\",\"type\":\"TABLE\",\"sharedAs\":\"other.orders\"}"),
         ErrorCodes.RESOURCE_ALREADY_EXISTS);
+  }
+
+  @Test
+  void sharesAVolumeAndATableUnderOneAlias() {
+    createShare("edge-mixed");
+    String table = "{\"name\":\"main.sales.orders\",\"type\":\"TABLE\"}";
+    String volume =
+        "{\"name\":\"main.sales.landing\",\"type\":\"VOLUME\","
+            + "\"sharedAs\":\"sales.orders\"}";
+    assertOk(update("edge-mixed", "ADD", table));
+    assertOk(update("edge-mixed", "ADD", volume));
+    assertConflict(update("edge-mixed", "ADD", volume), ErrorCodes.RESOURCE_ALREADY_EXISTS);
+
+    JsonNode objects = objects("edge-mixed");
+    assertEquals(2, objects.size());
+    assertEquals(
+        Set.of("TABLE", "VOLUME"),
+        Set.of(objects.path(0).path("type").asText(), objects.path(1).path("type").asText()));
+
+    // Removing by alias removes only the object of the given type.
+    assertOk(
+        update("edge-mixed", "REMOVE", "{\"type\":\"VOLUME\",\"sharedAs\":\"sales.orders\"}"));
+    objects = objects("edge-mixed");
+    assertEquals(1, objects.size());
+    assertEquals("TABLE", objects.path(0).path("type").asText());
   }
 
   @Test

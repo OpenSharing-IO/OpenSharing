@@ -169,7 +169,7 @@ public class ShareService {
                     addition.type(),
                     addition.resolved(),
                     addition.alias().schema(),
-                    addition.alias().table());
+                    addition.alias().name());
               }
               shares.update(entity, displayName, comment, properties, newOwnerId);
               return entity;
@@ -340,8 +340,8 @@ public class ShareService {
     if (type == null) {
       throw ApiException.invalidParameter("dataObject.type is required");
     }
-    if (type != AssetType.TABLE) {
-      throw ApiException.invalidParameter("dataObject.type must be TABLE");
+    if (type != AssetType.TABLE && type != AssetType.VOLUME) {
+      throw ApiException.invalidParameter("dataObject.type must be TABLE or VOLUME");
     }
     return type;
   }
@@ -389,7 +389,7 @@ public class ShareService {
     return value;
   }
 
-  private record Alias(String schema, String table) {}
+  private record Alias(String schema, String name) {}
 
   private record Addition(String name, AssetType type, ResolvedAsset resolved, Alias alias) {}
 
@@ -401,7 +401,7 @@ public class ShareService {
 
     void apply(EntityManager em, SharedDataObjectStore objects, ShareEntity share) {
       if (alias != null) {
-        objects.removeByAlias(em, share, type, alias.schema(), alias.table());
+        objects.removeByAlias(em, share, type, alias.schema(), alias.name());
       } else {
         objects.removeByFullName(em, share, type, name);
       }

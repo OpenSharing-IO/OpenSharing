@@ -7,6 +7,10 @@ import io.opensharing.recipient.AuthenticationType;
 import io.opensharing.recipient.RecipientEntity;
 import io.opensharing.recipient.RecipientTokenEntity;
 import io.opensharing.runtime.OpenSharing;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -33,6 +37,26 @@ class SchemaMigrationTest {
   @Test
   void migratesMysql() {
     assertMigratesAndRoundTrips(MYSQL);
+  }
+
+  @Test
+  void upgradesPostgresFromV1() {
+    JpaTransactionsTest.assertUpgradesFromV1(
+        freshDatabase(POSTGRES, "upgrade"),
+        POSTGRES.getUsername(),
+        POSTGRES.getPassword(),
+        "postgresql",
+        id -> id);
+  }
+
+  @Test
+  void upgradesMysqlFromV1() {
+    JpaTransactionsTest.assertUpgradesFromV1(
+        freshDatabase(MYSQL, "upgrade"),
+        "root",
+        MYSQL.getPassword(),
+        "mysql",
+        JpaTransactionsTest::bytes);
   }
 
   private static void assertMigratesAndRoundTrips(JdbcDatabaseContainer<?> database) {
@@ -76,11 +100,29 @@ class SchemaMigrationTest {
       assertEquals(AuthenticationType.TOKEN, token.getRecipient().getAuthenticationType());
     }
 
-    // V1 is exactly what the entities map to: Hibernate's update has nothing to change.
+    // The migrated schema is exactly what the entities map to: Hibernate's update has nothing to
+    // change.
     assertTrue(
         HibernateUpdateStatements.of(
                 database.getJdbcUrl(), database.getUsername(), database.getPassword())
             .isEmpty(),
         database.getDockerImageName());
+  }
+
+  /** A JDBC URL for a new, empty database {@code name} on {@code database}'s server, as root. */
+  private static String freshDatabase(JdbcDatabaseContainer<?> database, String name) {
+    String url = database.getJdbcUrl();
+    try (Connection connection =
+            DriverManager.getConnection(url, rootUser(database), database.getPassword());
+        Statement statement = connection.createStatement()) {
+      statement.execute("create database " + name);
+    } catch (SQLException e) {
+      throw new IllegalStateException(e);
+    }
+    return url.replace("/" + database.getDatabaseName(), "/" + name);
+  }
+
+  private static String rootUser(JdbcDatabaseContainer<?> database) {
+    return database instanceof MySQLContainer ? "root" : database.getUsername();
   }
 }
