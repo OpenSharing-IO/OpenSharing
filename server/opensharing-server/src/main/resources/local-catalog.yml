@@ -57,6 +57,11 @@ assets:
     storageLocation: s3://test/main.sales.orders/
     format: delta
 
+  # A volume may share a table's name: the raw order exports the orders table is loaded from.
+  - identifier: main.sales.orders
+    type: VOLUME
+    storageLocation: s3://test/main.sales.orders-exports/
+
   - identifier: main.sales.customers
     type: TABLE
     attributes:

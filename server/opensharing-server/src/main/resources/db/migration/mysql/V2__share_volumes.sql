@@ -5,4 +5,6 @@ alter table os_shared_data_objects
     rename column shared_as_table to shared_as_name,
     drop index uk_shared_objects_alias,
     add constraint uk_shared_objects_alias
-        unique (share_id, type, shared_as_schema, shared_as_name);
+        unique (share_id, type, shared_as_schema, shared_as_name),
+    drop index uk_shared_objects_source,
+    add constraint uk_shared_objects_source unique (share_id, type, full_name);

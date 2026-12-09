@@ -18,8 +18,8 @@ import java.util.List;
 
 /**
  * A catalog object included in a share under a recipient-visible alias. A share may include each
- * catalog object once and use each alias once per type. {@code ShareStore} deletes them with their
- * share.
+ * catalog object once and use each alias once per type, so a table and a volume may share a name
+ * and an alias. {@code ShareStore} deletes them with their share.
  */
 @Entity
 @Table(
@@ -27,7 +27,7 @@ import java.util.List;
     uniqueConstraints = {
       @UniqueConstraint(
           name = "uk_shared_objects_source",
-          columnNames = {"share_id", "full_name"}),
+          columnNames = {"share_id", "type", "full_name"}),
       @UniqueConstraint(
           name = "uk_shared_objects_alias",
           columnNames = {"share_id", "type", "shared_as_schema", "shared_as_name"})

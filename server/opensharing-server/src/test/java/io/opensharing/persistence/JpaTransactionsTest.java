@@ -16,11 +16,13 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 /**
  * The migrations leave Hibernate's update nothing structural to do: the migrated schema is what the
@@ -30,15 +32,15 @@ import org.junit.jupiter.api.Test;
 class JpaTransactionsTest {
 
   @Test
-  void upgradesAV1DatabaseToShareAVolumeUnderATablesAlias() {
+  void upgradesAV1DatabaseToShareAVolumeUnderATablesNameAndAlias() {
     String url = "jdbc:h2:mem:upgrades-v1;DB_CLOSE_DELAY=-1";
     assertUpgradesFromV1(url, "sa", "", "h2", id -> id);
   }
 
   /**
    * Shares a table on V1, migrates to the latest version, and checks that the table survived and
-   * that a volume, but not a second table, can then take its alias. {@code uuid} binds an id as the
-   * database stores it.
+   * that a volume, but not a second table, can then take its catalog name and alias. {@code uuid}
+   * binds an id as the database stores it.
    */
   static void assertUpgradesFromV1(
       String url,
@@ -73,23 +75,13 @@ class JpaTransactionsTest {
       assertEquals(AssetType.TABLE, table.getType());
       assertEquals("sales.orders", table.getSharedAs());
 
-      transactions.inTransaction(
-          false,
-          em -> {
-            em.persist(sharedObject(em.find(ShareEntity.class, shareId), AssetType.VOLUME));
-            return null;
-          });
-      assertThrows(
-          RuntimeException.class,
-          () ->
-              transactions.inTransaction(
-                  false,
-                  em -> {
-                    em.persist(sharedObject(em.find(ShareEntity.class, shareId), AssetType.TABLE));
-                    em.flush();
-                    return null;
-                  }),
-          "a second table under the alias");
+      persist(transactions, shareId, AssetType.VOLUME, "main.sales.orders", "orders");
+      assertViolates(
+          "uk_shared_objects_source",
+          () -> persist(transactions, shareId, AssetType.TABLE, "main.sales.orders", "renamed"));
+      assertViolates(
+          "uk_shared_objects_alias",
+          () -> persist(transactions, shareId, AssetType.TABLE, "main.sales.other", "orders"));
     }
   }
 
@@ -149,14 +141,32 @@ class JpaTransactionsTest {
     }
   }
 
-  private static SharedDataObjectEntity sharedObject(ShareEntity share, AssetType type) {
-    SharedDataObjectEntity object = new SharedDataObjectEntity();
-    object.setShare(share);
-    object.setFullName("main.sales.orders_" + type);
-    object.setType(type);
-    object.setSharedAsSchema("sales");
-    object.setSharedAsName("orders");
-    return object;
+  /** {@code write} fails on the unique key {@code constraint}. */
+  private static void assertViolates(String constraint, Executable write) {
+    Throwable failure = assertThrows(RuntimeException.class, write);
+    StringBuilder messages = new StringBuilder();
+    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      messages.append(cause.getMessage()).append('\n');
+    }
+    assertTrue(
+        messages.toString().toLowerCase(Locale.ROOT).contains(constraint), messages.toString());
+  }
+
+  private static void persist(
+      JpaTransactions transactions, UUID shareId, AssetType type, String fullName, String name) {
+    transactions.inTransaction(
+        false,
+        em -> {
+          SharedDataObjectEntity object = new SharedDataObjectEntity();
+          object.setShare(em.find(ShareEntity.class, shareId));
+          object.setFullName(fullName);
+          object.setType(type);
+          object.setSharedAsSchema("sales");
+          object.setSharedAsName(name);
+          em.persist(object);
+          em.flush();
+          return null;
+        });
   }
 
   /** {@code id} as the 16 bytes MySQL's {@code binary(16)} ids hold. */

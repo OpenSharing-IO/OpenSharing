@@ -302,6 +302,13 @@ public class ShareService {
       throw new CatalogException(
           "catalog resolved '" + name + "' as " + resolved.type() + " instead of " + type);
     }
+    // Tables may lack one, as catalogs predating storage locations report them.
+    if (type == AssetType.VOLUME
+        && (resolved.location() == null
+            || resolved.location().storageLocation() == null
+            || resolved.location().storageLocation().isBlank())) {
+      throw ApiException.invalidParameter("volume '" + name + "' has no storage location");
+    }
     return new Addition(name, type, resolved, alias);
   }
 

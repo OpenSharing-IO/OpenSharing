@@ -337,6 +337,30 @@ class ShareAdminServiceTest {
   }
 
   @Test
+  void sharesATableAndAVolumeOfOneName() {
+    createShare("edge-same-name");
+    String table = "{\"name\":\"main.sales.orders\",\"type\":\"TABLE\"}";
+    String volume =
+        "{\"name\":\"main.sales.orders\",\"type\":\"VOLUME\","
+            + "\"sharedAs\":\"raw.orders\"}";
+    assertOk(update("edge-same-name", "ADD", table));
+    assertOk(update("edge-same-name", "ADD", volume));
+    assertConflict(
+        update("edge-same-name", "ADD", volume.replace("raw.orders", "raw.exports")),
+        ErrorCodes.RESOURCE_ALREADY_EXISTS);
+
+    // Removing by name removes only the object of the given type.
+    assertOk(
+        update(
+            "edge-same-name",
+            "REMOVE",
+            "{\"name\":\"main.sales.orders\",\"type\":\"VOLUME\"}"));
+    JsonNode objects = objects("edge-same-name");
+    assertEquals(1, objects.size());
+    assertEquals("TABLE", objects.path(0).path("type").asText());
+  }
+
+  @Test
   void removeRequiresTypeAndAnExistingObject() {
     // ADD a table to remove later.
     createShare("edge-remove");

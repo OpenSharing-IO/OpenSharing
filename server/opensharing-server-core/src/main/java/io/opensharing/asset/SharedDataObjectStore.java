@@ -45,7 +45,7 @@ public class SharedDataObjectStore {
               + share.getName()
               + "'");
     }
-    if (findByFullName(em, share, fullName).isPresent()) {
+    if (findByFullName(em, share, type, fullName).isPresent()) {
       throw ApiException.alreadyExists(
           "'" + fullName + "' is already included in share '" + share.getName() + "'");
     }
@@ -163,22 +163,22 @@ public class SharedDataObjectStore {
     em.remove(object);
   }
 
-  /** Removes the object by full catalog name. Fails unless it exists with the given type. */
+  /** Removes the object of {@code type} by full catalog name. */
   public void removeByFullName(
       EntityManager em, ShareEntity share, AssetType type, String fullName) {
     SharedDataObjectEntity object =
-        findByFullName(em, share, fullName).orElseThrow(() -> notIncluded(share, fullName));
-    requireType(object, type, share);
+        findByFullName(em, share, type, fullName).orElseThrow(() -> notIncluded(share, fullName));
     em.remove(object);
   }
 
   private static Optional<SharedDataObjectEntity> findByFullName(
-      EntityManager em, ShareEntity share, String fullName) {
+      EntityManager em, ShareEntity share, AssetType type, String fullName) {
     return em.createQuery(
             "select o from SharedDataObjectEntity o where o.share.id = :shareId"
-                + " and o.fullName = :fullName",
+                + " and o.type = :type and o.fullName = :fullName",
             SharedDataObjectEntity.class)
         .setParameter("shareId", share.getId())
+        .setParameter("type", type)
         .setParameter("fullName", fullName)
         .getResultStream()
         .findFirst();
@@ -201,14 +201,6 @@ public class SharedDataObjectStore {
         .setParameter("name", sharedAsName)
         .getResultStream()
         .findFirst();
-  }
-
-  // An object of another type under the same name counts as not included.
-  private static void requireType(
-      SharedDataObjectEntity object, AssetType type, ShareEntity share) {
-    if (object.getType() != type) {
-      throw notIncluded(share, object.getSharedAs());
-    }
   }
 
   private static ApiException notIncluded(ShareEntity share, String object) {
