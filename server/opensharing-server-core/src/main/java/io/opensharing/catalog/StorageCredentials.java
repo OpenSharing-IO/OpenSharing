@@ -22,6 +22,9 @@ public record StorageCredentials(
   /** Region of the bucket, used for S3 reads. */
   public static final String REGION = "region";
 
+  /** Endpoint of an S3-compatible store; absent for AWS S3. */
+  public static final String ENDPOINT = "endpoint";
+
   // Azure
   /** Shared Access Signature token scoped to the storage prefix. */
   public static final String SAS_TOKEN = "sasToken";

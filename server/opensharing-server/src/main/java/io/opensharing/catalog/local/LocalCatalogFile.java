@@ -27,7 +27,8 @@ public record LocalCatalogFile(
 
   public enum CredentialMode {
     FAKE,
-    ENV
+    ENV,
+    STS
   }
 
   /** Provider identity the local catalog accepts for admin APIs, holding only its privileges. */
@@ -42,7 +43,17 @@ public record LocalCatalogFile(
     }
   }
 
-  public record Credentials(CloudProvider provider, CredentialMode mode, Integer ttlSeconds) {
+  /**
+   * How the catalog vends credentials. In STS mode {@code endpoint} is the S3-compatible store that
+   * serves both STS and S3, unset for AWS; {@code roleArn} is the role to assume.
+   */
+  public record Credentials(
+      CloudProvider provider,
+      CredentialMode mode,
+      Integer ttlSeconds,
+      String endpoint,
+      String region,
+      String roleArn) {
 
     public Credentials {
       provider = provider == null ? CloudProvider.AWS : provider;
@@ -50,7 +61,7 @@ public record LocalCatalogFile(
     }
 
     public static Credentials defaults() {
-      return new Credentials(CloudProvider.AWS, CredentialMode.FAKE, null);
+      return new Credentials(CloudProvider.AWS, CredentialMode.FAKE, null, null, null, null);
     }
   }
 

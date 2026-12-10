@@ -8,6 +8,9 @@ import com.azure.storage.file.datalake.sas.PathSasPermission;
 import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.CredentialAccessBoundary;
 import com.google.auth.oauth2.DownscopedCredentials;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.auth.oauth2.GoogleCredentials;
 import io.opensharing.auth.AuthContext;
 import io.opensharing.auth.Privilege;
@@ -46,9 +49,16 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.sts.StsClient;
+import software.amazon.awssdk.services.sts.StsClientBuilder;
+import software.amazon.awssdk.services.sts.model.AssumeRoleResponse;
+import software.amazon.awssdk.services.sts.model.Credentials;
 
 /**
- * File-backed catalog for local testing: YAML lookup and placeholder or environment credentials.
+ * File-backed catalog for local testing: YAML lookup and placeholder, environment or STS
+ * credentials.
  */
 public final class LocalCatalogConnector implements CatalogConnector {
 
@@ -56,6 +66,9 @@ public final class LocalCatalogConnector implements CatalogConnector {
 
   private static final Logger log = LoggerFactory.getLogger(LocalCatalogConnector.class);
   private static final Duration DEFAULT_TTL = Duration.ofHours(1);
+  private static final Duration MIN_STS_TTL = Duration.ofMinutes(15);
+  private static final String DEFAULT_STS_REGION = "us-east-1";
+  private static final ObjectMapper JSON = new ObjectMapper();
   private static final String CLOUD_PLATFORM_SCOPE =
       "https://www.googleapis.com/auth/cloud-platform";
   private static final char[] ALPHANUMERIC =
@@ -65,10 +78,13 @@ public final class LocalCatalogConnector implements CatalogConnector {
   private final List<LocalCatalogFile.Principal> principals;
   private final List<String> adminUserIds;
   private final LocalCatalogFile.Credentials credentials;
+  private final StsClient sts;
   private final SecureRandom random = new SecureRandom();
 
   public LocalCatalogConnector(LocalCatalogFile file) {
     this.credentials = file.credentials();
+    this.sts =
+        credentials.mode() == LocalCatalogFile.CredentialMode.STS ? stsClient(credentials) : null;
     this.principals = file.principals();
     this.adminUserIds = file.adminUserIds();
     this.assetsByIdentifier =
@@ -213,6 +229,9 @@ public final class LocalCatalogConnector implements CatalogConnector {
     if (credentials.mode() == LocalCatalogFile.CredentialMode.ENV) {
       return List.of(envCredentials(location, expiration));
     }
+    if (credentials.mode() == LocalCatalogFile.CredentialMode.STS) {
+      return List.of(stsCredentials(location, ttl));
+    }
     CloudProvider provider = credentials.provider();
     return List.of(
         new StorageCredentials(location, provider, fakeValues(provider, expiration), expiration));
@@ -273,6 +292,65 @@ public final class LocalCatalogConnector implements CatalogConnector {
               expiration);
       case GCP -> googleCredentials(location, expiration);
     };
+  }
+
+  /**
+   * Read and list credentials for the location's prefix and everything under it, minted with
+   * AssumeRole and a session policy. The prefix ends at a {@code /}, so {@code vol1} does not reach
+   * {@code vol10}.
+   */
+  private StorageCredentials stsCredentials(String location, Duration ttl) {
+    if (providerFor(location) != CloudProvider.AWS) {
+      throw new CatalogException(
+          "local catalog credentials.mode is STS but '" + location + "' is not an S3 location");
+    }
+    URI uri = URI.create(location);
+    String bucket = uri.getHost();
+    String path = uri.getPath().replaceFirst("^/", "");
+    String prefix = path.isEmpty() || path.endsWith("/") ? path : path + "/";
+    Duration duration = ttl.compareTo(MIN_STS_TTL) < 0 ? MIN_STS_TTL : ttl;
+    AssumeRoleResponse response;
+    try {
+      response =
+          sts.assumeRole(
+              request ->
+                  request
+                      .roleArn(credentials.roleArn())
+                      .roleSessionName("opensharing-" + randomString(16))
+                      .durationSeconds((int) duration.toSeconds())
+                      .policy(readPolicy(bucket, prefix)));
+    } catch (SdkException e) {
+      throw new CatalogException("STS refused to mint credentials for '" + location + "'", e);
+    }
+    Credentials minted = response.credentials();
+    Map<String, String> values = new LinkedHashMap<>();
+    values.put(StorageCredentials.ACCESS_KEY_ID, minted.accessKeyId());
+    values.put(StorageCredentials.SECRET_ACCESS_KEY, minted.secretAccessKey());
+    values.put(StorageCredentials.SESSION_TOKEN, minted.sessionToken());
+    if (credentials.endpoint() != null) {
+      values.put(StorageCredentials.ENDPOINT, credentials.endpoint());
+    }
+    if (credentials.region() != null) {
+      values.put(StorageCredentials.REGION, credentials.region());
+    }
+    return new StorageCredentials(location, CloudProvider.AWS, values, minted.expiration());
+  }
+
+  /** Allows reading objects under {@code prefix} and listing with a prefix under it. */
+  static String readPolicy(String bucket, String prefix) {
+    ObjectNode policy = JSON.createObjectNode().put("Version", "2012-10-17");
+    ArrayNode statements = policy.putArray("Statement");
+    ObjectNode read = statements.addObject().put("Effect", "Allow");
+    read.putArray("Action").add("s3:GetObject");
+    read.putArray("Resource").add("arn:aws:s3:::" + bucket + "/" + prefix + "*");
+    ObjectNode list = statements.addObject().put("Effect", "Allow");
+    list.putArray("Action").add("s3:ListBucket");
+    list.putArray("Resource").add("arn:aws:s3:::" + bucket);
+    list.putObject("Condition")
+        .putObject("StringLike")
+        .putArray("s3:prefix")
+        .add(prefix + "*");
+    return policy.toString();
   }
 
   private static Map<String, String> awsEnvValues() {
@@ -383,6 +461,16 @@ public final class LocalCatalogConnector implements CatalogConnector {
           "storage location '" + location + "' has no directory to scope credentials to");
     }
     return path;
+  }
+
+  /** Signs with the default AWS credentials chain: environment, system properties or profile. */
+  private static StsClient stsClient(LocalCatalogFile.Credentials config) {
+    String region = config.region() == null ? DEFAULT_STS_REGION : config.region();
+    StsClientBuilder builder = StsClient.builder().region(Region.of(region));
+    if (config.endpoint() != null) {
+      builder.endpointOverride(URI.create(config.endpoint()));
+    }
+    return builder.build();
   }
 
   private static CloudProvider providerFor(String location) {

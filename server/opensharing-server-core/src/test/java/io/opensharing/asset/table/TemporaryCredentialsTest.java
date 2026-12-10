@@ -31,9 +31,29 @@ class TemporaryCredentialsTest {
     assertEquals("ASIATEST", credentials.awsTempCredentials().accessKeyId());
     assertEquals("secret", credentials.awsTempCredentials().secretAccessKey());
     assertEquals("session", credentials.awsTempCredentials().sessionToken());
+    assertNull(credentials.awsTempCredentials().s3Endpoint());
+    assertNull(credentials.awsTempCredentials().s3Region());
     assertEquals(EXPIRATION.toEpochMilli(), credentials.expirationTime());
     assertNull(credentials.azureUserDelegationSas());
     assertNull(credentials.gcpOauthToken());
+  }
+
+  @Test
+  void passesTheS3CompatibleEndpointAndRegionThrough() {
+    TemporaryCredentials credentials =
+        TemporaryCredentials.from(
+            minted(
+                "s3://bucket/volume/",
+                CloudProvider.AWS,
+                Map.of(
+                    StorageCredentials.ACCESS_KEY_ID, "key",
+                    StorageCredentials.SECRET_ACCESS_KEY, "secret",
+                    StorageCredentials.SESSION_TOKEN, "session",
+                    StorageCredentials.ENDPOINT, "https://minio.example.com:9000",
+                    StorageCredentials.REGION, "eu-central-1")));
+    assertEquals(
+        "https://minio.example.com:9000", credentials.awsTempCredentials().s3Endpoint());
+    assertEquals("eu-central-1", credentials.awsTempCredentials().s3Region());
   }
 
   @Test
@@ -113,7 +133,7 @@ class TemporaryCredentialsTest {
   @Test
   void toStringRedactsSecrets() {
     TemporaryCredentials.AwsTempCredentials aws =
-        new TemporaryCredentials.AwsTempCredentials("ASIATEST", "secret", "session");
+        new TemporaryCredentials.AwsTempCredentials("ASIATEST", "secret", "session", null, null);
     assertEquals("AwsTempCredentials[redacted]", aws.toString());
     TemporaryCredentials credentials =
         new TemporaryCredentials("s3://bucket/table/", aws, null, null, null, 0);
