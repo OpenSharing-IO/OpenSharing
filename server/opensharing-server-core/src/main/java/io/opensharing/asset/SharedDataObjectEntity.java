@@ -18,7 +18,8 @@ import java.util.List;
 
 /**
  * A catalog object included in a share under a recipient-visible alias. A share may include each
- * catalog object once and use each alias once. {@code ShareStore} deletes them with their share.
+ * catalog object once and use each alias once per type, so a table and a volume may share a name
+ * and an alias. {@code ShareStore} deletes them with their share.
  */
 @Entity
 @Table(
@@ -26,10 +27,10 @@ import java.util.List;
     uniqueConstraints = {
       @UniqueConstraint(
           name = "uk_shared_objects_source",
-          columnNames = {"share_id", "full_name"}),
+          columnNames = {"share_id", "type", "full_name"}),
       @UniqueConstraint(
           name = "uk_shared_objects_alias",
-          columnNames = {"share_id", "shared_as_schema", "shared_as_table"})
+          columnNames = {"share_id", "type", "shared_as_schema", "shared_as_name"})
     })
 public class SharedDataObjectEntity extends BaseEntity {
 
@@ -49,8 +50,9 @@ public class SharedDataObjectEntity extends BaseEntity {
   @Column(name = "full_name", nullable = false, length = 512)
   private String fullName;
 
+  /** 32 wide so the alias key fits MySQL's 3072-byte index limit. */
   @Convert(converter = AssetTypeConverter.class)
-  @Column(nullable = false, length = 255)
+  @Column(nullable = false, length = 32)
   private AssetType type;
 
   /** Data source format for tables, such as Delta. */
@@ -58,7 +60,7 @@ public class SharedDataObjectEntity extends BaseEntity {
   @Column(name = "source_format", length = 255)
   private DataSourceFormat sourceFormat;
 
-  /** Storage location of a table as the catalog reported it when shared. */
+  /** Storage location of a table or volume as the catalog reported it when shared. */
   @Column(name = "storage_location", length = 2048)
   private String storageLocation;
 
@@ -70,9 +72,9 @@ public class SharedDataObjectEntity extends BaseEntity {
   @Column(name = "shared_as_schema", nullable = false, length = 255)
   private String sharedAsSchema;
 
-  /** Lowercase table (or other asset) name recipients see. */
-  @Column(name = "shared_as_table", nullable = false, length = 255)
-  private String sharedAsTable;
+  /** Lowercase table or volume name recipients see. */
+  @Column(name = "shared_as_name", nullable = false, length = 255)
+  private String sharedAsName;
 
   public ShareEntity getShare() {
     return share;
@@ -139,16 +141,16 @@ public class SharedDataObjectEntity extends BaseEntity {
     this.sharedAsSchema = ObjectNames.normalize(sharedAsSchema);
   }
 
-  public String getSharedAsTable() {
-    return sharedAsTable;
+  public String getSharedAsName() {
+    return sharedAsName;
   }
 
-  public void setSharedAsTable(String sharedAsTable) {
-    this.sharedAsTable = ObjectNames.normalize(sharedAsTable);
+  public void setSharedAsName(String sharedAsName) {
+    this.sharedAsName = ObjectNames.normalize(sharedAsName);
   }
 
-  /** Recipient-visible alias: {@code schema.table}. */
+  /** Recipient-visible alias: {@code schema.name}. */
   public String getSharedAs() {
-    return sharedAsSchema + "." + sharedAsTable;
+    return sharedAsSchema + "." + sharedAsName;
   }
 }

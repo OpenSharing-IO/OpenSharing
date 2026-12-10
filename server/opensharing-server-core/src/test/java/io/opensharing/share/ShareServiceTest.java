@@ -7,8 +7,12 @@ import io.opensharing.Transactions;
 import io.opensharing.asset.SharedDataObjectStore;
 import io.opensharing.auth.Privilege;
 import io.opensharing.auth.UserContext;
+import io.opensharing.catalog.AssetType;
 import io.opensharing.catalog.CatalogConnector;
+import io.opensharing.catalog.ResolvedAsset;
 import io.opensharing.exception.CatalogAuthorizationException;
+import io.opensharing.http.ApiException;
+import io.opensharing.http.ErrorCodes;
 import io.opensharing.recipient.RecipientStore;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
@@ -74,6 +78,40 @@ class ShareServiceTest {
     assertEquals(
         List.of("alice_share", "bob_share"),
         shares.listAll(null, null).items().stream().map(ShareResponse::name).toList());
+  }
+
+  @Test
+  void rejectsAVolumeWithoutAStorageLocation() {
+    CatalogConnector catalog =
+        proxy(
+            CatalogConnector.class,
+            (proxy, method, args) ->
+                ResolvedAsset.builder(AssetType.VOLUME, "main.raw.files").build());
+    Transactions tx = proxy(Transactions.class, (proxy, method, args) -> share("raw", "alice-id"));
+    ShareService shares =
+        new ShareService(
+            catalog,
+            null,
+            tx,
+            new ShareStore(tx),
+            new SharedDataObjectStore(tx),
+            new SharePermissionStore(tx),
+            new RecipientStore(tx));
+    UpdateShareRequest.Update add =
+        new UpdateShareRequest.Update(
+            UpdateShareRequest.Action.ADD,
+            new UpdateShareRequest.DataObject("main.raw.files", AssetType.VOLUME, null));
+
+    ApiException rejected =
+        assertThrows(
+            ApiException.class,
+            () ->
+                shares.update(
+                    UserContext.fromUserIdAndName("alice-id", "alice"),
+                    "raw",
+                    new UpdateShareRequest(null, null, null, List.of(add), null)));
+    assertEquals(ErrorCodes.INVALID_PARAMETER_VALUE, rejected.getErrorCode());
+    assertEquals("volume 'main.raw.files' has no storage location", rejected.getMessage());
   }
 
   private static ShareEntity share(String name, String owner) {

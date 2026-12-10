@@ -35,6 +35,11 @@ assets:
     storageLocation: s3://delta-exchange-test/delta-exchange-test/table1/
     format: delta
 
+  # A volume: a directory of files in any format, shared in place.
+  - identifier: main.sales.landing
+    type: VOLUME
+    storageLocation: s3://test/main.sales.landing/
+
   - identifier: main.finance
     type: SCHEMA
 
@@ -51,6 +56,11 @@ assets:
       subtype: MANAGED
     storageLocation: s3://test/main.sales.orders/
     format: delta
+
+  # A volume may share a table's name: the raw order exports the orders table is loaded from.
+  - identifier: main.sales.orders
+    type: VOLUME
+    storageLocation: s3://test/main.sales.orders-exports/
 
   - identifier: main.sales.customers
     type: TABLE

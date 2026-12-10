@@ -83,8 +83,9 @@ public class ProtocolTables {
       Integer maxResults,
       String pageToken) {
     ShareEntity share = protocolShares.requireGranted(recipient, shareName);
-    List<SharedDataObjectEntity> schemaObjects = sharedObjects.listInSchema(share, schemaAlias);
-    if (schemaObjects.isEmpty()) {
+    List<SharedDataObjectEntity> schemaObjects =
+        sharedObjects.listInSchema(share, AssetType.TABLE, schemaAlias);
+    if (schemaObjects.isEmpty() && !sharedObjects.hasSchema(share, schemaAlias)) {
       throw ApiException.notFound(
           "schema '" + schemaAlias + "' does not exist in share '" + share.getName() + "'");
     }
@@ -95,7 +96,8 @@ public class ProtocolTables {
   public ListResponse<TableResponse> listAll(
       RecipientPrincipal recipient, String shareName, Integer maxResults, String pageToken) {
     ShareEntity share = protocolShares.requireGranted(recipient, shareName);
-    return page(listTables(share, sharedObjects.list(share)), maxResults, pageToken);
+    return page(
+        listTables(share, sharedObjects.list(share, AssetType.TABLE)), maxResults, pageToken);
   }
 
   /** Gets one table of the share by its schema alias and table alias. */
@@ -371,7 +373,7 @@ public class ProtocolTables {
   /** The shared table under {@code schemaAlias} and {@code tableAlias}. */
   private SharedTable findTable(ShareEntity share, String schemaAlias, String tableAlias) {
     Optional<SharedDataObjectEntity> sharedTable =
-        sharedObjects.findByAlias(share, schemaAlias, tableAlias);
+        sharedObjects.findByAlias(share, AssetType.TABLE, schemaAlias, tableAlias);
     if (sharedTable.isPresent()) {
       ResolvedAsset catalogTable = resolveSharedAsset(share, sharedTable.get());
       if (catalogTable != null) {
@@ -442,7 +444,7 @@ public class ProtocolTables {
       // Table resolves it.
       tables.add(
           new TableResponse(
-              sharedObject.getSharedAsTable(),
+              sharedObject.getSharedAsName(),
               sharedObject.getSharedAsSchema(),
               share.getName(),
               share.getId().toString(),

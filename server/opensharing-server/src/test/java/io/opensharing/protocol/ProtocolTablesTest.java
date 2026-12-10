@@ -144,6 +144,45 @@ class ProtocolTablesTest extends ProtocolApiSupport {
     assertEquals(ErrorCodes.RESOURCE_DOES_NOT_EXIST, missing.errorCode());
   }
 
+  @Test
+  void keepsVolumesOutOfTheTableEndpoints() {
+    createShare("mixed-share");
+    addObject("mixed-share", "TABLE", "main.sales.orders", "sales.orders");
+    addObject("mixed-share", "VOLUME", "main.sales.landing", "sales.orders");
+    createShare("volume-share");
+    addObject("volume-share", "VOLUME", "main.sales.landing", "raw.landing");
+    String bearer = createAndActivateRecipient("mixed-partner");
+    grant("mixed-share", "mixed-partner");
+    grant("volume-share", "mixed-partner");
+
+    JsonNode inSchema =
+        server.get(PROTOCOL + "/shares/mixed-share/schemas/sales/tables", bearer).body();
+    assertEquals(1, inSchema.path("items").size());
+    assertEquals(
+        "s3://test/main.sales.orders/", inSchema.path("items").path(0).path("location").asText());
+    JsonNode all = server.get(PROTOCOL + "/shares/mixed-share/all-tables", bearer).body();
+    assertEquals(1, all.path("items").size());
+    assertEquals("orders", all.path("items").path(0).path("name").asText());
+    Response table =
+        server.get(PROTOCOL + "/shares/mixed-share/schemas/sales/tables/orders", bearer);
+    assertEquals(200, table.status());
+    assertEquals("main.sales.orders", table.body().path("id").asText());
+
+    // A schema holding only volumes exists, but has no tables.
+    JsonNode schemas = server.get(PROTOCOL + "/shares/volume-share/schemas", bearer).body();
+    assertEquals("raw", schemas.path("items").path(0).path("name").asText());
+    Response volumesOnly =
+        server.get(PROTOCOL + "/shares/volume-share/schemas/raw/tables", bearer);
+    assertEquals(200, volumesOnly.status());
+    assertEquals(0, volumesOnly.body().path("items").size());
+    JsonNode noTables = server.get(PROTOCOL + "/shares/volume-share/all-tables", bearer).body();
+    assertEquals(0, noTables.path("items").size());
+    Response volumeAsTable =
+        server.get(PROTOCOL + "/shares/volume-share/schemas/raw/tables/landing", bearer);
+    assertEquals(404, volumeAsTable.status());
+    assertEquals(ErrorCodes.RESOURCE_DOES_NOT_EXIST, volumeAsTable.errorCode());
+  }
+
   /** The protocol serves its bodies as {@code application/json} in UTF-8. */
   private static void assertJsonUtf8(Response response) {
     MediaType contentType = response.headers().contentType();

@@ -79,6 +79,43 @@ class LocalCatalogConnectorTest {
   }
 
   @Test
+  void resolvesAVolumeWithoutTableProperties() {
+    ResolvedAsset volume =
+        sample()
+            .resolveAsset(new Asset(AssetType.VOLUME, "main.sales.landing"), AuthContext.of(ALICE));
+
+    assertEquals(AssetType.VOLUME, volume.type());
+    assertEquals("s3://test/main.sales.landing/", volume.location().storageLocation());
+    assertNull(volume.additionalProperties());
+    assertThrows(
+        AssetNotFoundException.class,
+        () ->
+            sample()
+                .resolveAsset(
+                    new Asset(AssetType.TABLE, "main.sales.landing"), AuthContext.of(ALICE)),
+        "a volume is not found as a table");
+  }
+
+  @Test
+  void vendsPlaceholderCredentialsScopedToAVolume() {
+    String landing = "s3://test/main.sales.landing/";
+    List<StorageCredentials> vended =
+        sample()
+            .getStorageCredentials(
+                new CredentialRequest(
+                    AssetType.VOLUME,
+                    "main.sales.landing",
+                    "main.sales.landing",
+                    landing,
+                    StorageOperation.READ,
+                    Duration.ofMinutes(5)),
+                AuthContext.of(ALICE));
+
+    assertEquals(1, vended.size());
+    assertEquals(landing, vended.get(0).prefix());
+  }
+
+  @Test
   void resolvesNamesCaseInsensitively() {
     assertEquals(TABLE1, resolve("MAIN.Sales.Table1", ALICE).location().storageLocation());
   }
