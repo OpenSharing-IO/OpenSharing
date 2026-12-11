@@ -173,7 +173,10 @@ class LocalCatalogConnectorTest {
   void resolvesAVolumeWithoutTableProperties() {
     ResolvedAsset volume =
         sample()
-            .resolveAsset(new Asset(AssetType.VOLUME, "main.sales.landing"), AuthContext.of(ALICE));
+            .resolveAsset(
+                new Asset(AssetType.VOLUME, "main.sales.landing"),
+                ResolveOptions.DEFAULT,
+                AuthContext.of(ALICE));
 
     assertEquals(AssetType.VOLUME, volume.type());
     assertEquals("s3://test/main.sales.landing/", volume.location().storageLocation());
@@ -183,7 +186,9 @@ class LocalCatalogConnectorTest {
         () ->
             sample()
                 .resolveAsset(
-                    new Asset(AssetType.TABLE, "main.sales.landing"), AuthContext.of(ALICE)),
+                    new Asset(AssetType.TABLE, "main.sales.landing"),
+                    ResolveOptions.DEFAULT,
+                    AuthContext.of(ALICE)),
         "a volume is not found as a table");
   }
 
