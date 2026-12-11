@@ -39,6 +39,29 @@ class HadoopStorageConfigurationTest {
   }
 
   @Test
+  void readsAnS3CompatibleStorePathStyleAtItsEndpoint() throws IOException {
+    String location = "s3://bucket/table";
+    Configuration configuration =
+        HadoopStorageConfiguration.from(
+            new StorageCredentials(
+                location,
+                CloudProvider.AWS,
+                Map.of(
+                    StorageCredentials.ACCESS_KEY_ID, "key",
+                    StorageCredentials.SECRET_ACCESS_KEY, "secret",
+                    StorageCredentials.SESSION_TOKEN, "session",
+                    StorageCredentials.ENDPOINT, "http://minio.example.com:9000",
+                    StorageCredentials.REGION, "us-east-1"),
+                Instant.now().plus(Duration.ofHours(1))),
+            location);
+
+    assertEquals("http://minio.example.com:9000", configuration.get("fs.s3a.endpoint"));
+    assertEquals("true", configuration.get("fs.s3a.path.style.access"));
+    assertEquals("us-east-1", configuration.get("fs.s3a.endpoint.region"));
+    assertOpens("org.apache.hadoop.fs.s3a.S3AFileSystem", location, configuration);
+  }
+
+  @Test
   void readsOnlySupportedStorage() {
     for (String location :
         List.of(

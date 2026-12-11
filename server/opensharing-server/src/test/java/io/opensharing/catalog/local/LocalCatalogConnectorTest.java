@@ -351,6 +351,45 @@ class LocalCatalogConnectorTest {
   }
 
   @Test
+  void refusesStsCredentialsForAWildcardInTheKey() {
+    LocalCatalogConnector connector =
+        connector(
+            """
+            credentials:
+              mode: STS
+              endpoint: http://127.0.0.1:1
+            assets:
+              - identifier: main.raw.wild
+                type: VOLUME
+                storageLocation: s3://bucket/vol*
+            """);
+
+    CatalogException refused =
+        assertThrows(
+            CatalogException.class,
+            () ->
+                connector.getStorageCredentials(
+                    new CredentialRequest(
+                        AssetType.VOLUME, "main.raw.wild", null, null, StorageOperation.READ, null),
+                    AuthContext.of(ALICE)));
+    assertTrue(refused.getMessage().contains("wildcards"), refused.getMessage());
+  }
+
+  @Test
+  void rejectsAnStsConfigurationStsCannotServe() {
+    for (String credentials :
+        List.of(
+            "mode: STS",
+            "{mode: STS, roleArn: arn:aws:iam::1:role/r, ttlSeconds: 899}",
+            "{mode: STS, endpoint: http://127.0.0.1:1, ttlSeconds: 43201}")) {
+      assertThrows(
+          CatalogException.class, () -> connector("credentials: " + credentials), credentials);
+    }
+    connector("credentials: {mode: STS, endpoint: http://127.0.0.1:1, ttlSeconds: 900}");
+    connector("credentials: {mode: STS, roleArn: arn:aws:iam::1:role/r, ttlSeconds: 43200}");
+  }
+
+  @Test
   void listsTheTablesOneLevelBelowASchema() {
     String yaml =
         """

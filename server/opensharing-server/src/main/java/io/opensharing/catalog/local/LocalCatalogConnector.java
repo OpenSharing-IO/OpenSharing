@@ -66,7 +66,8 @@ public final class LocalCatalogConnector implements CatalogConnector {
 
   private static final Logger log = LoggerFactory.getLogger(LocalCatalogConnector.class);
   private static final Duration DEFAULT_TTL = Duration.ofHours(1);
-  private static final Duration MIN_STS_TTL = Duration.ofMinutes(15);
+  private static final Duration MIN_STS_TTL =
+      Duration.ofSeconds(LocalCatalogFile.MIN_STS_TTL_SECONDS);
   private static final String DEFAULT_STS_REGION = "us-east-1";
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final String CLOUD_PLATFORM_SCOPE =
@@ -307,6 +308,10 @@ public final class LocalCatalogConnector implements CatalogConnector {
     URI uri = URI.create(location);
     String bucket = uri.getHost();
     String path = uri.getPath().replaceFirst("^/", "");
+    if (path.contains("*") || path.contains("?")) {
+      throw new CatalogException(
+          "cannot scope STS credentials to '" + location + "': IAM reads '*' and '?' as wildcards");
+    }
     String prefix = path.isEmpty() || path.endsWith("/") ? path : path + "/";
     Duration duration = ttl.compareTo(MIN_STS_TTL) < 0 ? MIN_STS_TTL : ttl;
     AssumeRoleResponse response;
