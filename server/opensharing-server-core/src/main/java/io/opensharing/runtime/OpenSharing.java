@@ -6,6 +6,7 @@ import io.opensharing.asset.SharedDataObjectStore;
 import io.opensharing.asset.schema.ProtocolSchemas;
 import io.opensharing.asset.share.ProtocolShares;
 import io.opensharing.asset.table.ProtocolTables;
+import io.opensharing.asset.volume.ProtocolVolumes;
 import io.opensharing.asset.table.delta.DeltaKernel;
 import io.opensharing.asset.table.delta.DeltaTableMetadataReader;
 import io.opensharing.asset.table.delta.DeltaTableQueryReader;
@@ -40,6 +41,7 @@ public final class OpenSharing {
   private final ProtocolShares protocolShares;
   private final ProtocolSchemas protocolSchemas;
   private final ProtocolTables protocolTables;
+  private final ProtocolVolumes protocolVolumes;
 
   private OpenSharing(
       CatalogConnector catalog,
@@ -75,6 +77,7 @@ public final class OpenSharing {
             new DeltaTableQueryReader(kernel, new UrlSigners()),
             protocolShares,
             objectStore);
+    this.protocolVolumes = new ProtocolVolumes(catalog, serverId, protocolShares, objectStore);
   }
 
   public static Builder builder() {
@@ -131,6 +134,11 @@ public final class OpenSharing {
   /** The tables recipients see in their shares through the sharing protocol. */
   public ProtocolTables protocolTables() {
     return protocolTables;
+  }
+
+  /** The volumes recipients see in their shares through the sharing protocol. */
+  public ProtocolVolumes protocolVolumes() {
+    return protocolVolumes;
   }
 
   public static final class Builder {

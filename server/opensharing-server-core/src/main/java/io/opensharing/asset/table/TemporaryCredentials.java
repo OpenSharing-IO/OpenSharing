@@ -1,5 +1,8 @@
 package io.opensharing.asset.table;
 
+import io.opensharing.auth.AuthContext;
+import io.opensharing.catalog.CatalogConnector;
+import io.opensharing.catalog.CredentialRequest;
 import io.opensharing.catalog.StorageCredentials;
 import io.opensharing.exception.CatalogException;
 
@@ -25,6 +28,24 @@ public record TemporaryCredentials(
     GcpOauthToken gcpOauthToken,
     R2Credentials r2Credentials,
     long expirationTime) {
+
+  /**
+   * Credentials the catalog vends as {@code owner} for {@code request}'s storage location: the
+   * first it returns whose prefix covers that location.
+   */
+  public static TemporaryCredentials mint(
+      CatalogConnector catalog, CredentialRequest request, AuthContext owner) {
+    String location = request.storageLocation();
+    StorageCredentials minted =
+        catalog.getStorageCredentials(request, owner).stream()
+            .filter(candidate -> StorageLocations.covers(candidate.prefix(), location))
+            .findFirst()
+            .orElseThrow(
+                () ->
+                    new CatalogException(
+                        "catalog returned no credentials for location '" + location + "'"));
+    return from(minted);
+  }
 
   static TemporaryCredentials from(StorageCredentials minted) {
     String location = minted.prefix();

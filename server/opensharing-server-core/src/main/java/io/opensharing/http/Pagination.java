@@ -48,6 +48,19 @@ public final class Pagination {
     return new ListResponse<>(List.of(), slice.fetch(offset, 1).isEmpty() ? null : encode(offset));
   }
 
+  /** {@link #protocolPage} over {@code items}, which are already in the list's order. */
+  public static <T> ListResponse<T> protocolPage(
+      Integer maxResults, String pageToken, List<T> items) {
+    return protocolPage(
+        maxResults,
+        pageToken,
+        (offset, limit) -> {
+          int fromIndex = Math.min(offset, items.size());
+          return items.subList(fromIndex, fromIndex + Math.min(limit, items.size() - fromIndex));
+        },
+        Function.identity());
+  }
+
   private static int pageSize(Integer maxResults) {
     if (maxResults == null || maxResults == 0) {
       return MAX_RESULTS;

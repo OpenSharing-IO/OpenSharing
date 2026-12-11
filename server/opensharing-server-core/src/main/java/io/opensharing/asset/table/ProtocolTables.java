@@ -8,17 +8,14 @@ import io.opensharing.asset.table.delta.DeltaKernel;
 import io.opensharing.asset.table.delta.DeltaTableMetadataReader;
 import io.opensharing.asset.table.delta.DeltaTableQueryReader;
 import io.opensharing.auth.AuthContext;
-import io.opensharing.auth.UserContext;
 import io.opensharing.catalog.AssetLocation;
 import io.opensharing.catalog.AssetType;
 import io.opensharing.catalog.CatalogConnector;
 import io.opensharing.catalog.CredentialRequest;
 import io.opensharing.catalog.DataSourceFormat;
 import io.opensharing.catalog.ResolvedAsset;
-import io.opensharing.catalog.StorageCredentials;
 import io.opensharing.catalog.StorageOperation;
 import io.opensharing.catalog.TableProperties;
-import io.opensharing.exception.AssetAccessDeniedException;
 import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.ChangeDataNotRecordedException;
 import io.opensharing.http.ApiException;
@@ -31,9 +28,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
-import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -89,15 +84,15 @@ public class ProtocolTables {
       throw ApiException.notFound(
           "schema '" + schemaAlias + "' does not exist in share '" + share.getName() + "'");
     }
-    return page(listTables(share, schemaObjects), maxResults, pageToken);
+    return Pagination.protocolPage(maxResults, pageToken, listTables(share, schemaObjects));
   }
 
   /** Lists one page of all the tables in the share, by schema alias and then table alias. */
   public ListResponse<TableResponse> listAll(
       RecipientPrincipal recipient, String shareName, Integer maxResults, String pageToken) {
     ShareEntity share = protocolShares.requireGranted(recipient, shareName);
-    return page(
-        listTables(share, sharedObjects.list(share, AssetType.TABLE)), maxResults, pageToken);
+    return Pagination.protocolPage(
+        maxResults, pageToken, listTables(share, sharedObjects.list(share, AssetType.TABLE)));
   }
 
   /** Gets one table of the share by its schema alias and table alias. */
@@ -177,15 +172,8 @@ public class ProtocolTables {
             location,
             StorageOperation.READ,
             null);
-    StorageCredentials minted =
-        catalog.getStorageCredentials(credentials, owner(share)).stream()
-            .filter(candidate -> StorageLocations.covers(candidate.prefix(), location))
-            .findFirst()
-            .orElseThrow(
-                () ->
-                    new CatalogException(
-                        "catalog returned no credentials for location '" + location + "'"));
-    return new TemporaryTableCredentialsResponse(TemporaryCredentials.from(minted));
+    return new TemporaryTableCredentialsResponse(
+        TemporaryCredentials.mint(catalog, credentials, owner(share)));
   }
 
   /**
@@ -375,10 +363,11 @@ public class ProtocolTables {
     Optional<SharedDataObjectEntity> sharedTable =
         sharedObjects.findByAlias(share, AssetType.TABLE, schemaAlias, tableAlias);
     if (sharedTable.isPresent()) {
-      ResolvedAsset catalogTable = resolveSharedAsset(share, sharedTable.get());
-      if (catalogTable != null) {
+      Optional<ResolvedAsset> catalogTable =
+          SharedAssetResolver.resolveForRecipient(catalog, serverId, share, sharedTable.get());
+      if (catalogTable.isPresent()) {
         return new SharedTable(
-            schemaAlias, tableAlias, sharedTable.get().getSourceAssetId(), catalogTable);
+            schemaAlias, tableAlias, sharedTable.get().getSourceAssetId(), catalogTable.get());
       }
     }
     // Recipients see aliases only, so the catalog's own not-found message must not reach them.
@@ -459,51 +448,6 @@ public class ProtocolTables {
     return tables;
   }
 
-  /**
-   * Resolves {@code sharedObject} in the catalog, or logs an error and returns null once the
-   * catalog dropped or replaced it, or no longer lets the share's owner share it.
-   */
-  private ResolvedAsset resolveSharedAsset(ShareEntity share, SharedDataObjectEntity sharedObject) {
-    String type = sharedObject.getType().name().toLowerCase(Locale.ROOT);
-    Optional<ResolvedAsset> catalogAsset;
-    try {
-      catalogAsset = SharedAssetResolver.resolve(catalog, sharedObject, owner(share));
-    } catch (AssetAccessDeniedException denied) {
-      log.error(
-          "Hiding {} '{}' in share '{}': the catalog no longer lets its owner share {} '{}'",
-          type,
-          sharedObject.getSharedAs(),
-          share.getName(),
-          type,
-          sharedObject.getFullName());
-      return null;
-    }
-    if (catalogAsset.isEmpty()) {
-      log.error(
-          "Hiding {} '{}' in share '{}': catalog {} '{}' was dropped or replaced since it was"
-              + " shared",
-          type,
-          sharedObject.getSharedAs(),
-          share.getName(),
-          type,
-          sharedObject.getFullName());
-    }
-    return catalogAsset.orElse(null);
-  }
-
-  /** One page of {@code tables}. */
-  private static ListResponse<TableResponse> page(
-      List<TableResponse> tables, Integer maxResults, String pageToken) {
-    return Pagination.protocolPage(
-        maxResults,
-        pageToken,
-        (offset, limit) -> {
-          int fromIndex = Math.min(offset, tables.size());
-          return tables.subList(fromIndex, fromIndex + Math.min(limit, tables.size() - fromIndex));
-        },
-        Function.identity());
-  }
-
   /** The table's format, or null when the catalog reports none. */
   private static DataSourceFormat dataSourceFormat(ResolvedAsset catalogTable) {
     return catalogTable.additionalProperties() instanceof TableProperties tableProperties
@@ -513,6 +457,6 @@ public class ProtocolTables {
 
   /** The share's owner, whom every catalog call acts as. */
   private AuthContext owner(ShareEntity share) {
-    return new AuthContext(serverId, UserContext.fromUserIdAndName(share.getOwnerId(), null));
+    return SharedAssetResolver.owner(serverId, share);
   }
 }
