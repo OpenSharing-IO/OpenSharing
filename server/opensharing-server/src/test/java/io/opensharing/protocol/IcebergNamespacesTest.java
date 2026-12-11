@@ -41,10 +41,33 @@ class IcebergNamespacesTest extends LocalIcebergTableSupport {
     Response second = server.get(namespaces + "?pageSize=1&pageToken=" + token, bearer);
     assertEquals("sales", second.body().path("namespaces").path(0).path(0).asText());
     assertTrue(second.body().path("next-page-token").isNull());
+  }
 
-    // A share's namespaces are one level deep, so listing under a parent is rejected.
+  /** A share's namespaces are one level deep, so none has namespaces under it. */
+  @Test
+  void listsNoNamespacesUnderAParent() {
+    // Share a table under the schema sales.
+    createShare("iceberg-ns-parent");
+    addObject("iceberg-ns-parent", "TABLE", "main.sales.orders", "sales.orders");
+    String bearer = createAndActivateRecipient("iceberg-ns-parent-partner");
+    grant("iceberg-ns-parent", "iceberg-ns-parent-partner");
+    String namespaces = ICEBERG + "/v1/shares/iceberg-ns-parent/namespaces";
+
+    // Under a schema of the share, matched case-insensitively, there are no namespaces.
+    Response under = server.get(namespaces + "?parent=SALES", bearer);
+    assertEquals(200, under.status());
+    assertTrue(under.body().path("namespaces").isArray());
+    assertEquals(0, under.body().path("namespaces").size());
+    assertTrue(under.body().path("next-page-token").isNull());
+
+    // A parent the share has no schema for does not exist.
     assertIcebergError(
-        server.get(namespaces + "?parent=sales", bearer), 400, "BadRequestException");
+        server.get(namespaces + "?parent=hr", bearer), 404, "NoSuchNamespaceException");
+    // Nor does a parent of two levels, which Iceberg joins with the unit separator.
+    assertIcebergError(
+        server.get(namespaces + "?parent=sales%1Forders", bearer),
+        404,
+        "NoSuchNamespaceException");
   }
 
   /** Without a pageToken a request gets every namespace, whatever its pageSize. */
@@ -81,6 +104,11 @@ class IcebergNamespacesTest extends LocalIcebergTableSupport {
     // Listing its namespaces finds none.
     assertIcebergError(
         server.get(ICEBERG + "/v1/shares/iceberg-ns-hidden/namespaces", bearer),
+        404,
+        "NoSuchNamespaceException");
+    // Nor does listing under one of its schemas.
+    assertIcebergError(
+        server.get(ICEBERG + "/v1/shares/iceberg-ns-hidden/namespaces?parent=sales", bearer),
         404,
         "NoSuchNamespaceException");
   }

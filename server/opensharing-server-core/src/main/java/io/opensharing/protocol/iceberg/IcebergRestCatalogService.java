@@ -75,8 +75,8 @@ public final class IcebergRestCatalogService {
 
   /**
    * {@code GET /v1/shares/{share}/namespaces}: the share's schemas, all of them without a pageToken
-   * and else one page. A share's namespaces are one level deep, so listing under a {@code parent}
-   * is rejected.
+   * and else one page. A share's namespaces are one level deep, so a {@code parent} that is one of
+   * them has no namespaces under it, and any other parent does not exist.
    */
   @Get("/v1/shares/{share}/namespaces")
   public NamespacesResponse listNamespaces(
@@ -87,8 +87,15 @@ public final class IcebergRestCatalogService {
       @Param @Nullable String pageToken) {
     requirePageSize(pageSize);
     if (parent != null && !parent.isEmpty()) {
-      throw IcebergException.badRequest(
-          "a share's namespaces are its schemas, which are one level deep, so none has a parent");
+      // A parent of more than one level joins its levels with a control character, which no
+      // schema name has, so it is not found either.
+      asNoSuchNamespace(
+          () ->
+              schemas.get(
+                  RecipientTokenDecorator.recipient(ctx),
+                  ObjectNames.normalize(share),
+                  ObjectNames.normalize(parent)));
+      return new NamespacesResponse(List.of(), null);
     }
     ListResponse<SchemaResponse> page =
         listPage(
