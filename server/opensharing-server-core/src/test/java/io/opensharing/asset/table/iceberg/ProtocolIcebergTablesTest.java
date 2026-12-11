@@ -48,7 +48,7 @@ class ProtocolIcebergTablesTest {
         new SharedDataObjectStore(null) {
           @Override
           public Optional<SharedDataObjectEntity> findByAlias(
-              ShareEntity share, String schema, String table) {
+              ShareEntity share, AssetType type, String schema, String table) {
             return Optional.of(shared);
           }
         };
@@ -133,7 +133,7 @@ class ProtocolIcebergTablesTest {
         new SharedDataObjectStore(null) {
           @Override
           public Optional<SharedDataObjectEntity> findByAlias(
-              ShareEntity share, String schema, String table) {
+              ShareEntity share, AssetType type, String schema, String table) {
             return Optional.of(shared);
           }
         };

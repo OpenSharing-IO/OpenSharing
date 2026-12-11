@@ -160,7 +160,7 @@ public class ProtocolIcebergTables {
       ShareEntity share, String schemaAlias, String tableAlias) {
     SharedDataObjectEntity sharedTable =
         sharedObjects
-            .findByAlias(share, schemaAlias, tableAlias)
+            .findByAlias(share, AssetType.TABLE, schemaAlias, tableAlias)
             .orElseThrow(
                 () ->
                     ApiException.notFound(
