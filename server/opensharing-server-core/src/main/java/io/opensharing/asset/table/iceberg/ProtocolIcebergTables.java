@@ -38,14 +38,15 @@ public class ProtocolIcebergTables {
   public List<String> listAllTables(
       RecipientPrincipal recipient, String shareName, String schemaAlias) {
     ShareEntity share = protocolShares.requireGranted(recipient, shareName);
-    List<SharedDataObjectEntity> schemaObjects = sharedObjects.listInSchema(share, schemaAlias);
-    if (schemaObjects.isEmpty()) {
+    List<SharedDataObjectEntity> schemaTables =
+        sharedObjects.listInSchema(share, AssetType.TABLE, schemaAlias);
+    if (schemaTables.isEmpty() && !sharedObjects.hasSchema(share, schemaAlias)) {
       throw ApiException.notFound(
           "schema '" + schemaAlias + "' does not exist in share '" + share.getName() + "'");
     }
-    return schemaObjects.stream()
+    return schemaTables.stream()
         .filter(ProtocolIcebergTables::isIcebergTable)
-        .map(SharedDataObjectEntity::getSharedAsTable)
+        .map(SharedDataObjectEntity::getSharedAsName)
         .toList();
   }
 

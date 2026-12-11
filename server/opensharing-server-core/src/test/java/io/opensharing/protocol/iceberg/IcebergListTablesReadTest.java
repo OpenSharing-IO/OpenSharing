@@ -37,7 +37,7 @@ class IcebergListTablesReadTest {
       // Each object belongs to the Iceberg catalog.
       entry.setSourceFormat(DataSourceFormat.ICEBERG);
       // Match the store's sorted-alias order.
-      entry.setSharedAsTable(String.format("table%03d", i));
+      entry.setSharedAsName(String.format("table%03d", i));
       // Include it in the simulated storage result.
       entries.add(entry);
     }
@@ -49,7 +49,8 @@ class IcebergListTablesReadTest {
     SharedDataObjectStore objects =
         new SharedDataObjectStore(null) {
           @Override
-          public List<SharedDataObjectEntity> listInSchema(ShareEntity share, String schema) {
+          public List<SharedDataObjectEntity> listInSchema(
+              ShareEntity share, AssetType type, String schema) {
             // Count reads of the shared objects.
             reads.incrementAndGet();
             // Supply the sorted schema contents.
