@@ -11,6 +11,8 @@ import io.opensharing.asset.share.ProtocolShares;
 import io.opensharing.http.ApiException;
 import io.opensharing.protocol.RecipientTokenDecorator;
 import io.opensharing.share.ShareEntity;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -56,6 +58,9 @@ public final class IcebergRestCatalogService {
       throw IcebergException.forbidden(
           "the warehouse is not a share the recipient holds SELECT on");
     }
-    return new ConfigResponse(Map.of(), Map.of("prefix", "shares/" + share.getName()), ENDPOINTS);
+    // Clients put the prefix in request paths as is, so a share name with a reserved URI character
+    // such as # is percent-encoded. Share names have no / or space to escape differently.
+    String prefix = "shares/" + URLEncoder.encode(share.getName(), StandardCharsets.UTF_8);
+    return new ConfigResponse(Map.of(), Map.of("prefix", prefix), ENDPOINTS);
   }
 }

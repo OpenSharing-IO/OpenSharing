@@ -32,6 +32,20 @@ class IcebergConfigTest extends LocalIcebergTableSupport {
   }
 
   @Test
+  void percentEncodesTheShareNameInThePrefix() {
+    // Grant a recipient SELECT on a share whose name has a reserved URI character.
+    createShare("iceberg#config");
+    String bearer = createAndActivateRecipient("iceberg-hash-partner");
+    grant("iceberg%23config", "iceberg-hash-partner");
+
+    // Clients put the prefix in request paths as is, so the # must not start a fragment there.
+    Response config = server.get(ICEBERG + "/v1/config?warehouse=iceberg%23config", bearer);
+    assertEquals(200, config.status());
+    assertEquals(
+        "shares/iceberg%23config", config.body().path("overrides").path("prefix").asText());
+  }
+
+  @Test
   void reportsFailuresInIcebergsErrorBody() {
     // A share the recipient is not granted.
     createShare("iceberg-config-hidden");
