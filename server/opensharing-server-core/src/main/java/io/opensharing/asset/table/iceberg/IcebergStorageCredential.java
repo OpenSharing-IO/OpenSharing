@@ -5,8 +5,14 @@ import io.opensharing.catalog.StorageCredentials;
 import io.opensharing.exception.CatalogException;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Catalog credentials for one storage prefix as an Iceberg REST {@code storage-credentials} entry,
@@ -34,6 +40,20 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
   static final String GCS_OAUTH2_TOKEN = "gcs.oauth2.token";
   static final String GCS_OAUTH2_TOKEN_EXPIRES_AT = "gcs.oauth2.token-expires-at";
 
+  private static final Pattern STORAGE_NAME =
+      Pattern.compile("[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*");
+
+  private static final Pattern SCHEME = Pattern.compile("([A-Za-z][A-Za-z0-9+.-]*):");
+
+  private static final Set<String> CLOUD_SCHEMES =
+      Stream.of(
+              StorageLocations.S3_SCHEMES,
+              StorageLocations.AZURE_SCHEMES,
+              StorageLocations.GCS_SCHEMES,
+              StorageLocations.R2_SCHEMES)
+          .flatMap(Set::stream)
+          .collect(Collectors.toUnmodifiableSet());
+
   public IcebergStorageCredential {
     config = config == null ? Map.of() : Map.copyOf(config);
   }
@@ -49,22 +69,33 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
     if (minted.prefix() == null || minted.prefix().isBlank()) {
       throw new CatalogException("the catalog returned credentials without a storage prefix");
     }
-    String expiresAt = Long.toString(minted.expiration().toEpochMilli());
+    String expiresAt;
+    try {
+      expiresAt = Long.toString(minted.expiration().toEpochMilli());
+    } catch (ArithmeticException outOfRange) {
+      throw new CatalogException(
+          "the catalog returned credentials with an out-of-range expiration", outOfRange);
+    }
     Map<String, String> config = new LinkedHashMap<>();
     String prefix = switch (minted.provider()) {
       case AWS -> {
+        requireBucket(minted, StorageLocations.S3_SCHEMES);
         s3(config, minted, expiresAt);
         yield minted.prefix();
       }
       case R2 -> {
-        s3(config, minted, expiresAt);
+        if (!StorageLocations.R2_SCHEMES.contains(scheme(minted))) {
+          throw invalidPrefix(minted, null);
+        }
         StorageLocations.R2Object object;
         try {
           object = StorageLocations.r2Object(minted.prefix());
         } catch (IllegalStateException invalid) {
-          throw new CatalogException(
-              "the catalog returned credentials for an invalid R2 prefix", invalid);
+          throw invalidPrefix(minted, invalid);
         }
+        requireName(object.bucket(), minted);
+        requireName(object.host(), minted);
+        s3(config, minted, expiresAt);
         config.put(S3_ENDPOINT, "https://" + object.host());
         config.put(S3_PATH_STYLE_ACCESS, "true");
         config.put(CLIENT_REGION, "auto");
@@ -74,13 +105,14 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
         String sasToken = minted.require(StorageCredentials.SAS_TOKEN);
         // Iceberg releases differ on whether the token is keyed by the account's host or by its
         // name, so both are set.
-        for (String account : azureAccounts(minted.prefix())) {
+        for (String account : azureAccounts(minted)) {
           config.put(ADLS_SAS_TOKEN + account, sasToken);
           config.put(ADLS_SAS_TOKEN_EXPIRES_AT_MS + account, expiresAt);
         }
         yield minted.prefix();
       }
       case GCP -> {
+        requireBucket(minted, StorageLocations.GCS_SCHEMES);
         config.put(GCS_OAUTH2_TOKEN, minted.require(StorageCredentials.OAUTH_TOKEN));
         config.put(GCS_OAUTH2_TOKEN_EXPIRES_AT, expiresAt);
         yield minted.prefix();
@@ -107,18 +139,75 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
    * The storage account host of an {@code abfss://container@account.dfs.core.windows.net/} prefix,
    * then the account name in front of it.
    */
-  private static List<String> azureAccounts(String prefix) {
+  private static List<String> azureAccounts(StorageCredentials minted) {
+    String authority = authority(minted, StorageLocations.AZURE_SCHEMES);
+    int at = authority.indexOf('@');
+    if (at < 0) {
+      throw invalidPrefix(minted, null);
+    }
+    requireName(authority.substring(0, at), minted);
+    String host = requireName(authority.substring(at + 1), minted);
+    int dot = host.indexOf('.');
+    return dot < 0 ? List.of(host) : List.of(host, host.substring(0, dot));
+  }
+
+  /**
+   * Checks the bucket of a prefix in one of the provider's {@code schemes}. A prefix in no cloud's
+   * scheme, such as {@code file:} or {@code hdfs:}, names no bucket and is passed through as is.
+   */
+  private static void requireBucket(StorageCredentials minted, Set<String> schemes) {
+    String authority = authority(minted, schemes);
+    if (schemes.contains(scheme(minted))) {
+      requireName(authority, minted);
+    }
+  }
+
+  /**
+   * The text between {@code minted}'s prefix's {@code scheme://} and its first slash, empty for a
+   * {@code scheme:/path} or bare-path prefix. A relative prefix, or one in a cloud scheme outside
+   * {@code schemes}, matches no file the provider serves.
+   */
+  private static String authority(StorageCredentials minted, Set<String> schemes) {
+    String prefix = minted.prefix();
+    String scheme = scheme(minted);
+    if (CLOUD_SCHEMES.contains(scheme) && !schemes.contains(scheme)) {
+      throw invalidPrefix(minted, null);
+    }
     int separator = prefix.indexOf("://");
     String rest = separator < 0 ? "" : prefix.substring(separator + 3);
     int slash = rest.indexOf('/');
-    String authority = slash < 0 ? rest : rest.substring(0, slash);
-    String host = authority.substring(authority.lastIndexOf('@') + 1);
-    if (host.isBlank()) {
-      throw new CatalogException(
-          "the catalog returned Azure credentials for a prefix with no storage account host");
+    return slash < 0 ? rest : rest.substring(0, slash);
+  }
+
+  /**
+   * The lowercase URI scheme of {@code minted}'s prefix, {@code file} for an absolute path with
+   * none, as Hadoop reads it. A relative path matches no file.
+   */
+  private static String scheme(StorageCredentials minted) {
+    Matcher scheme = SCHEME.matcher(minted.prefix());
+    if (scheme.lookingAt()) {
+      return scheme.group(1).toLowerCase(Locale.ROOT);
     }
-    int dot = host.indexOf('.');
-    return dot <= 0 ? List.of(host) : List.of(host, host.substring(0, dot));
+    if (minted.prefix().startsWith("/")) {
+      return "file";
+    }
+    throw invalidPrefix(minted, null);
+  }
+
+  /**
+   * {@code name}, once it is a bucket, container or host name: dot-separated labels that are each
+   * non-empty, so the config keys and endpoints built from it address a real account.
+   */
+  private static String requireName(String name, StorageCredentials minted) {
+    if (!STORAGE_NAME.matcher(name).matches()) {
+      throw invalidPrefix(minted, null);
+    }
+    return name;
+  }
+
+  private static CatalogException invalidPrefix(StorageCredentials minted, Throwable cause) {
+    return new CatalogException(
+        "the catalog returned " + minted.provider() + " credentials for an invalid prefix", cause);
   }
 
   /** Lists property names only; the values are live cloud secrets and must never be logged. */

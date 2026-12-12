@@ -203,28 +203,99 @@ class IcebergStorageCredentialTest {
   }
 
   @Test
-  void rejectsMalformedCloudAuthoritiesAsCatalogErrors() {
-    // An R2 prefix without an account is a catalog error, not a server failure.
-    assertThrows(
-        CatalogException.class,
-        () ->
-            IcebergStorageCredential.from(
-                new StorageCredentials(
+  void rejectsPrefixesNoFileCanHaveAsCatalogErrors() {
+    Map<CloudProvider, Map<String, String>> secrets =
+        Map.of(
+            CloudProvider.AWS,
+            Map.of(
+                StorageCredentials.ACCESS_KEY_ID, "key",
+                StorageCredentials.SECRET_ACCESS_KEY, "secret"),
+            CloudProvider.R2,
+            Map.of(
+                StorageCredentials.ACCESS_KEY_ID, "key",
+                StorageCredentials.SECRET_ACCESS_KEY, "secret"),
+            CloudProvider.AZURE,
+            Map.of(StorageCredentials.SAS_TOKEN, "sv=sig"),
+            CloudProvider.GCP,
+            Map.of(StorageCredentials.OAUTH_TOKEN, "ya29.token"));
+    Map<CloudProvider, List<String>> malformed =
+        Map.of(
+            // AWS prefixes need a scheme other than another cloud's, and a bucket under S3's.
+            CloudProvider.AWS,
+                List.of("s3://", "s3:///t/", "s3:/bucket/t/", "b/t", "gs://bucket/t/"),
+            // GCS prefixes need a scheme other than another cloud's, and a bucket under gs.
+            CloudProvider.GCP, List.of("gs://", "b/t", "s3://bucket/t/"),
+            // Azure prefixes need container@host, with a host that names an account.
+            CloudProvider.AZURE,
+                List.of(
+                    "abfss://acct.dfs.core.windows.net/t/",
+                    "abfss://container@/t/",
+                    "abfss://@acct.dfs.core.windows.net/t/",
+                    "abfss://c@.dfs.core.windows.net/t/",
+                    "gs://c@acct.dfs.core.windows.net/t/"),
+            // R2 prefixes need bucket@host, with a host that can be an S3 endpoint.
+            CloudProvider.R2,
+                List.of(
                     "r2://bucket/table/",
-                    CloudProvider.R2,
-                    Map.of(
-                        StorageCredentials.ACCESS_KEY_ID, "key",
-                        StorageCredentials.SECRET_ACCESS_KEY, "secret"),
-                    EXPIRATION)));
-    // An Azure authority must name its storage account host.
-    assertThrows(
-        CatalogException.class,
-        () ->
-            IcebergStorageCredential.from(
-                new StorageCredentials(
-                    "abfss://container@/table/",
-                    CloudProvider.AZURE,
-                    Map.of(StorageCredentials.SAS_TOKEN, "sv=sig"),
-                    EXPIRATION)));
+                    "r2://bucket@https://acct.r2.cloudflarestorage.com/t/",
+                    "r2://bucket@acct r2.cloudflarestorage.com/t/",
+                    "s3://bucket@acct.r2.cloudflarestorage.com/t/"));
+    malformed.forEach(
+        (provider, prefixes) -> {
+          for (String prefix : prefixes) {
+            // Map credentials for a prefix no table file can have.
+            CatalogException error =
+                assertThrows(
+                    CatalogException.class,
+                    () ->
+                        IcebergStorageCredential.from(
+                            new StorageCredentials(
+                                prefix, provider, secrets.get(provider), EXPIRATION)),
+                    prefix);
+            // The error names the provider of the invalid catalog response.
+            assertEquals(
+                "the catalog returned " + provider + " credentials for an invalid prefix",
+                error.getMessage());
+          }
+        });
+  }
+
+  @Test
+  void passesPrefixesInNoCloudsSchemeThroughUnchanged() {
+    for (String prefix :
+        List.of("file:///tmp/table/", "file:/tmp/table/", "/tmp/table/", "hdfs://namenode/t/")) {
+      // Map AWS credentials for a local or HDFS prefix, which has no bucket to check.
+      IcebergStorageCredential credential =
+          IcebergStorageCredential.from(
+              new StorageCredentials(
+                  prefix,
+                  CloudProvider.AWS,
+                  Map.of(
+                      StorageCredentials.ACCESS_KEY_ID, "key",
+                      StorageCredentials.SECRET_ACCESS_KEY, "secret"),
+                  EXPIRATION));
+      // The prefix is kept as the catalog returned it.
+      assertEquals(prefix, credential.prefix());
+    }
+  }
+
+  @Test
+  void rejectsAnOutOfRangeExpirationAsACatalogError() {
+    for (Instant expiration : List.of(Instant.MAX, Instant.MIN)) {
+      // Map credentials whose expiration has no epoch-millisecond value.
+      CatalogException error =
+          assertThrows(
+              CatalogException.class,
+              () ->
+                  IcebergStorageCredential.from(
+                      new StorageCredentials(
+                          "gs://bucket/table/",
+                          CloudProvider.GCP,
+                          Map.of(StorageCredentials.OAUTH_TOKEN, "ya29.token"),
+                          expiration)));
+      // The error identifies the invalid catalog response.
+      assertEquals(
+          "the catalog returned credentials with an out-of-range expiration", error.getMessage());
+    }
   }
 }
