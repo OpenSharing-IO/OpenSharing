@@ -13,6 +13,7 @@ import io.opensharing.catalog.AssetType;
 import io.opensharing.catalog.CatalogConnector;
 import io.opensharing.catalog.CredentialRequest;
 import io.opensharing.catalog.DataSourceFormat;
+import io.opensharing.catalog.ResolveOptions;
 import io.opensharing.catalog.ResolvedAsset;
 import io.opensharing.catalog.StorageOperation;
 import io.opensharing.catalog.TableProperties;
@@ -176,9 +177,13 @@ public class ProtocolTables {
         TemporaryCredentials.mint(catalog, credentials, owner(share)));
   }
 
-  /** The catalog table one table of the share resolves to, by its schema and table aliases. */
-  public ResolvedAsset resolveTable(ShareEntity share, String schemaAlias, String tableAlias) {
-    return findTable(share, schemaAlias, tableAlias).catalogTable();
+  /**
+   * The catalog table one table of the share resolves to, by its schema and table aliases, with
+   * what {@code options} asks the catalog for.
+   */
+  public ResolvedAsset resolveTable(
+      ShareEntity share, String schemaAlias, String tableAlias, ResolveOptions options) {
+    return findTable(share, schemaAlias, tableAlias, options).catalogTable();
   }
 
   /**
@@ -365,11 +370,17 @@ public class ProtocolTables {
 
   /** The shared table under {@code schemaAlias} and {@code tableAlias}. */
   private SharedTable findTable(ShareEntity share, String schemaAlias, String tableAlias) {
+    return findTable(share, schemaAlias, tableAlias, ResolveOptions.DEFAULT);
+  }
+
+  private SharedTable findTable(
+      ShareEntity share, String schemaAlias, String tableAlias, ResolveOptions options) {
     Optional<SharedDataObjectEntity> sharedTable =
         sharedObjects.findByAlias(share, AssetType.TABLE, schemaAlias, tableAlias);
     if (sharedTable.isPresent()) {
       Optional<ResolvedAsset> catalogTable =
-          SharedAssetResolver.resolveForRecipient(catalog, serverId, share, sharedTable.get());
+          SharedAssetResolver.resolveForRecipient(
+              catalog, serverId, share, sharedTable.get(), options);
       if (catalogTable.isPresent()) {
         return new SharedTable(
             schemaAlias, tableAlias, sharedTable.get().getSourceAssetId(), catalogTable.get());
