@@ -80,7 +80,8 @@ public final class OpenSharing {
             protocolShares,
             objectStore);
     this.protocolVolumes = new ProtocolVolumes(catalog, serverId, protocolShares, objectStore);
-    this.protocolIcebergTables = new ProtocolIcebergTables(protocolShares, objectStore);
+    this.protocolIcebergTables =
+        new ProtocolIcebergTables(protocolShares, objectStore, protocolTables);
   }
 
   public static Builder builder() {
