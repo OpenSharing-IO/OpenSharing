@@ -122,6 +122,39 @@ class LocalCatalogConnectorTest {
   }
 
   @Test
+  void readsIcebergMetadataAtABarePathThatIsNotALegalUri(@TempDir Path tables)
+      throws IOException {
+    // Write a table's metadata under a directory whose name has spaces.
+    Path metadataFile = tables.resolve("table with spaces/metadata/v1.json");
+    Files.createDirectories(metadataFile.getParent());
+    Files.writeString(metadataFile, "{\"format-version\": 2}");
+    // Point the catalog at it by its absolute bare path, not a file: URI.
+    LocalCatalogConnector connector =
+        connector(
+            """
+            assets:
+              - identifier: main.lake.trips
+                storageLocation: %s
+                format: iceberg
+                metadataLocation: %s
+            """
+                .formatted(tables.resolve("table with spaces").toUri(), metadataFile));
+
+    // Resolve the table.
+    TableProperties table =
+        (TableProperties)
+            connector
+                .resolveAsset(
+                    new Asset(AssetType.TABLE, "main.lake.trips"),
+                    ResolveOptions.DEFAULT,
+                    AuthContext.of(ALICE))
+                .additionalProperties();
+    // It returns the file's metadata, under the location as the catalog has it.
+    assertEquals("{\"format-version\": 2}", table.metadata());
+    assertEquals(metadataFile.toString(), table.metadataLocation());
+  }
+
+  @Test
   void failsToResolveAnIcebergTableWhoseMetadataIsMissing(@TempDir Path tables) {
     // A catalog that points an Iceberg table at a metadata file that doesn't exist.
     LocalCatalogConnector connector =

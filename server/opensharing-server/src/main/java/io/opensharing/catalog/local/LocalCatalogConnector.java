@@ -45,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,6 +60,7 @@ public final class LocalCatalogConnector implements CatalogConnector {
 
   private static final Logger log = LoggerFactory.getLogger(LocalCatalogConnector.class);
   private static final Duration DEFAULT_TTL = Duration.ofHours(1);
+  private static final Pattern URI_SCHEME = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*:");
   private static final String CLOUD_PLATFORM_SCOPE =
       "https://www.googleapis.com/auth/cloud-platform";
   private static final char[] ALPHANUMERIC =
@@ -128,8 +130,9 @@ public final class LocalCatalogConnector implements CatalogConnector {
   private static String readMetadata(LocalCatalogFile.Asset asset) {
     String location = asset.metadataLocation();
     try {
-      URI uri = URI.create(location);
-      return Files.readString(uri.getScheme() == null ? Path.of(location) : Path.of(uri));
+      // A bare path need not be a legal URI, so only a location with a scheme is parsed as one.
+      boolean hasScheme = URI_SCHEME.matcher(location).lookingAt();
+      return Files.readString(hasScheme ? Path.of(URI.create(location)) : Path.of(location));
     } catch (IOException | RuntimeException failed) {
       throw new CatalogException(
           "failed to read the Iceberg metadata of '"
