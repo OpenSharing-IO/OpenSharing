@@ -6,6 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.linecorp.armeria.common.HttpResponse;
+import com.linecorp.armeria.common.HttpStatus;
+import com.linecorp.armeria.common.MediaType;
+import com.linecorp.armeria.common.QueryParams;
+import com.linecorp.armeria.server.Server;
 import io.opensharing.auth.AuthContext;
 import io.opensharing.auth.Privilege;
 import io.opensharing.auth.UserContext;
@@ -30,8 +35,10 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class LocalCatalogConnectorTest {
@@ -280,6 +287,153 @@ class LocalCatalogConnectorTest {
   }
 
   @Test
+  void mintsScopedCredentialsWithAssumeRole() {
+    AtomicReference<QueryParams> assumeRole = new AtomicReference<>();
+    Server sts =
+        Server.builder()
+            .http(0)
+            .service(
+                "/",
+                (ctx, req) ->
+                    HttpResponse.of(
+                        req.aggregate()
+                            .thenApply(
+                                body -> {
+                                  assumeRole.set(QueryParams.fromQueryString(body.contentUtf8()));
+                                  return HttpResponse.of(
+                                      HttpStatus.OK, MediaType.XML_UTF_8, ASSUME_ROLE_RESPONSE);
+                                })))
+            .build();
+    sts.start().join();
+    System.setProperty("aws.accessKeyId", "source-key");
+    System.setProperty("aws.secretAccessKey", "source-secret");
+    try {
+      String endpoint = "http://127.0.0.1:" + sts.activeLocalPort();
+      LocalCatalogConnector connector =
+          connector(
+              """
+              credentials:
+                mode: STS
+                endpoint: %s
+                region: eu-central-1
+                roleArn: arn:aws:iam::123456789012:role/opensharing
+              assets:
+                - identifier: main.raw.vol1
+                  type: VOLUME
+                  storageLocation: s3://bucket/vol1
+              """
+                  .formatted(endpoint));
+
+      StorageCredentials minted =
+          connector
+              .getStorageCredentials(
+                  new CredentialRequest(
+                      AssetType.VOLUME,
+                      "main.raw.vol1",
+                      null,
+                      null,
+                      StorageOperation.READ,
+                      Duration.ofMinutes(5)),
+                  AuthContext.of(ALICE))
+              .get(0);
+
+      assertEquals("s3://bucket/vol1", minted.prefix());
+      assertEquals("ASIASTS", minted.require(StorageCredentials.ACCESS_KEY_ID));
+      assertEquals("minted-secret", minted.require(StorageCredentials.SECRET_ACCESS_KEY));
+      assertEquals("minted-session", minted.require(StorageCredentials.SESSION_TOKEN));
+      assertEquals(endpoint, minted.require(StorageCredentials.ENDPOINT));
+      assertEquals("eu-central-1", minted.require(StorageCredentials.REGION));
+      assertEquals(Instant.parse("2030-01-01T00:00:00Z"), minted.expiration());
+
+      QueryParams request = assumeRole.get();
+      assertEquals("AssumeRole", request.get("Action"));
+      assertEquals("arn:aws:iam::123456789012:role/opensharing", request.get("RoleArn"));
+      // STS refuses less than 15 minutes.
+      assertEquals("900", request.get("DurationSeconds"));
+      assertEquals(
+          LocalCatalogConnector.readPolicy("bucket", "vol1/"), request.get("Policy"));
+    } finally {
+      System.clearProperty("aws.accessKeyId");
+      System.clearProperty("aws.secretAccessKey");
+      sts.stop().join();
+    }
+  }
+
+  @Test
+  void limitsTheSessionPolicyToThePrefix() {
+    assertEquals(
+        "{\"Version\":\"2012-10-17\",\"Statement\":["
+            + "{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\"],"
+            + "\"Resource\":[\"arn:aws:s3:::bucket/vol1/*\"]},"
+            + "{\"Effect\":\"Allow\",\"Action\":[\"s3:ListBucket\"],"
+            + "\"Resource\":[\"arn:aws:s3:::bucket\"],"
+            + "\"Condition\":{\"StringLike\":{\"s3:prefix\":[\"vol1/*\"]}}}]}",
+        LocalCatalogConnector.readPolicy("bucket", "vol1/"));
+  }
+
+  @Test
+  void refusesStsCredentialsForANonS3Location() {
+    LocalCatalogConnector connector =
+        connector(
+            """
+            credentials:
+              mode: STS
+              endpoint: http://127.0.0.1:1
+            assets:
+              - identifier: main.raw.gcs
+                type: VOLUME
+                storageLocation: gs://bucket/gcs/
+            """);
+
+    assertThrows(
+        CatalogException.class,
+        () ->
+            connector.getStorageCredentials(
+                new CredentialRequest(
+                    AssetType.VOLUME, "main.raw.gcs", null, null, StorageOperation.READ, null),
+                AuthContext.of(ALICE)));
+  }
+
+  @Test
+  void refusesStsCredentialsForAWildcardInTheKey() {
+    LocalCatalogConnector connector =
+        connector(
+            """
+            credentials:
+              mode: STS
+              endpoint: http://127.0.0.1:1
+            assets:
+              - identifier: main.raw.wild
+                type: VOLUME
+                storageLocation: s3://bucket/vol*
+            """);
+
+    CatalogException refused =
+        assertThrows(
+            CatalogException.class,
+            () ->
+                connector.getStorageCredentials(
+                    new CredentialRequest(
+                        AssetType.VOLUME, "main.raw.wild", null, null, StorageOperation.READ, null),
+                    AuthContext.of(ALICE)));
+    assertTrue(refused.getMessage().contains("wildcards"), refused.getMessage());
+  }
+
+  @Test
+  void rejectsAnStsConfigurationStsCannotServe() {
+    for (String credentials :
+        List.of(
+            "mode: STS",
+            "{mode: STS, roleArn: arn:aws:iam::1:role/r, ttlSeconds: 899}",
+            "{mode: STS, endpoint: http://127.0.0.1:1, ttlSeconds: 43201}")) {
+      assertThrows(
+          CatalogException.class, () -> connector("credentials: " + credentials), credentials);
+    }
+    connector("credentials: {mode: STS, endpoint: http://127.0.0.1:1, ttlSeconds: 900}");
+    connector("credentials: {mode: STS, roleArn: arn:aws:iam::1:role/r, ttlSeconds: 43200}");
+  }
+
+  @Test
   void listsTheTablesOneLevelBelowASchema() {
     String yaml =
         """
@@ -480,4 +634,18 @@ class LocalCatalogConnectorTest {
 
     assertThrows(CatalogException.class, () -> connector(yaml));
   }
+
+  private static final String ASSUME_ROLE_RESPONSE =
+      """
+      <AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+        <AssumeRoleResult>
+          <Credentials>
+            <AccessKeyId>ASIASTS</AccessKeyId>
+            <SecretAccessKey>minted-secret</SecretAccessKey>
+            <SessionToken>minted-session</SessionToken>
+            <Expiration>2030-01-01T00:00:00Z</Expiration>
+          </Credentials>
+        </AssumeRoleResult>
+      </AssumeRoleResponse>
+      """;
 }

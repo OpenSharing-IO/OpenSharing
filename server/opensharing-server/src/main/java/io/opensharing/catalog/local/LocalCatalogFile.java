@@ -27,7 +27,8 @@ public record LocalCatalogFile(
 
   public enum CredentialMode {
     FAKE,
-    ENV
+    ENV,
+    STS
   }
 
   /** Provider identity the local catalog accepts for admin APIs, holding only its privileges. */
@@ -42,15 +43,44 @@ public record LocalCatalogFile(
     }
   }
 
-  public record Credentials(CloudProvider provider, CredentialMode mode, Integer ttlSeconds) {
+  /**
+   * How the catalog vends credentials. In STS mode {@code endpoint} is the S3-compatible store that
+   * serves both STS and S3, unset for AWS, where {@code roleArn} is the role to assume.
+   * {@code ttlSeconds} must be within what STS grants: 15 minutes to 12 hours.
+   */
+  static final int MIN_STS_TTL_SECONDS = 900;
+  static final int MAX_STS_TTL_SECONDS = 43_200;
+
+  public record Credentials(
+      CloudProvider provider,
+      CredentialMode mode,
+      Integer ttlSeconds,
+      String endpoint,
+      String region,
+      String roleArn) {
 
     public Credentials {
       provider = provider == null ? CloudProvider.AWS : provider;
       mode = mode == null ? CredentialMode.FAKE : mode;
+      if (mode == CredentialMode.STS) {
+        if (endpoint == null && (roleArn == null || roleArn.isBlank())) {
+          throw new IllegalArgumentException(
+              "local catalog credentials.mode STS needs 'roleArn' unless 'endpoint' is set");
+        }
+        if (ttlSeconds != null
+            && (ttlSeconds < MIN_STS_TTL_SECONDS || ttlSeconds > MAX_STS_TTL_SECONDS)) {
+          throw new IllegalArgumentException(
+              "local catalog credentials.ttlSeconds must be between "
+                  + MIN_STS_TTL_SECONDS
+                  + " and "
+                  + MAX_STS_TTL_SECONDS
+                  + " in STS mode");
+        }
+      }
     }
 
     public static Credentials defaults() {
-      return new Credentials(CloudProvider.AWS, CredentialMode.FAKE, null);
+      return new Credentials(CloudProvider.AWS, CredentialMode.FAKE, null, null, null, null);
     }
   }
 

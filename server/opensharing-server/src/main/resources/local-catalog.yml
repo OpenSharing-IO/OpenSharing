@@ -1,5 +1,7 @@
 # Sample catalog for catalog.type=local.
-# FAKE credentials are placeholders. ENV mode vends real ones from the environment.
+# FAKE credentials are placeholders. ENV mode vends real ones from the environment. STS mode
+# mints S3 credentials scoped to each location with AssumeRole, signed with the default AWS
+# credentials; set `endpoint` (and `region`) for an S3-compatible store, `roleArn` for AWS.
 credentials:
   provider: AWS
   mode: FAKE
