@@ -5,6 +5,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -137,6 +138,59 @@ public final class StorageLocations {
     } catch (IllegalStateException invalid) {
       throw new CatalogException("the catalog returned credentials for an invalid prefix", invalid);
     }
+  }
+
+  /**
+   * Whether the catalog credential {@code prefix} covers the catalog location {@code location},
+   * compared as Iceberg paths. Iceberg addresses R2 by bucket alone, so an {@code s3://} prefix
+   * covers an R2 location by bucket and key; but R2 locations of two accounts, whose buckets may
+   * share a name, never cover each other.
+   */
+  public static boolean credentialCovers(String prefix, String location) {
+    if (!covers(icebergCredentialPath(prefix), icebergPath(location))) {
+      return false;
+    }
+    String prefixAccount = r2Account(prefix);
+    String locationAccount = r2Account(location);
+    return prefixAccount == null
+        || locationAccount == null
+        || prefixAccount.equalsIgnoreCase(locationAccount);
+  }
+
+  /**
+   * Which of the catalog's credential {@code prefixes} is for the table at {@code root}: the most
+   * specific that covers it, or -1 if none does. With {@code rootMayBeStale}, for a location the
+   * share recorded, also -1 when that credential covers a more specific prefix that doesn't cover
+   * {@code root}: the catalog then vends credentials for another location under it, where the table
+   * seems to have moved, so the broader credential is not the table's.
+   */
+  public static int rootCredential(List<String> prefixes, String root, boolean rootMayBeStale) {
+    int covering = -1;
+    int longest = -1;
+    for (int i = 0; i < prefixes.size(); i++) {
+      int length = icebergCredentialPath(prefixes.get(i)).length();
+      if (credentialCovers(prefixes.get(i), root) && length > longest) {
+        covering = i;
+        longest = length;
+      }
+    }
+    if (covering < 0 || !rootMayBeStale) {
+      return covering;
+    }
+    String coveringPrefix = prefixes.get(covering);
+    for (String other : prefixes) {
+      if (icebergCredentialPath(other).length() > longest
+          && credentialCovers(coveringPrefix, other)
+          && !credentialCovers(other, root)) {
+        return -1;
+      }
+    }
+    return covering;
+  }
+
+  /** The account host of an R2 location, or null for any other location. */
+  private static String r2Account(String location) {
+    return R2_SCHEMES.contains(scheme(location)) ? r2Object(location).host() : null;
   }
 
   public static String encodePath(String key) {
