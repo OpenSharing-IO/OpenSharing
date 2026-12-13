@@ -266,7 +266,8 @@ public class ShareService {
   // Resolves an included object as the share's owner, whom recipients read it as.
   private void requireStillShared(ShareEntity share, SharedDataObjectEntity sharedObject) {
     AuthContext owner = SharedAssetResolver.owner(serverId, share);
-    if (SharedAssetResolver.resolve(catalog, sharedObject, owner).isEmpty()) {
+    if (SharedAssetResolver.resolve(catalog, sharedObject, ResolveOptions.DEFAULT, owner)
+        .isEmpty()) {
       throw ApiException.conflict(
           sharedObject.getType().name().toLowerCase(Locale.ROOT)
               + " '"
