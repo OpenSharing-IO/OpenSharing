@@ -20,6 +20,7 @@ abstract class LocalIcebergTableSupport extends ProtocolApiSupport {
 
   static final String TABLE_UUID = "9c12d441-03fe-4693-9a96-a0705ddf69c1";
   static final String TRIPS_METADATA = "trips/metadata/00001-" + TABLE_UUID + ".metadata.json";
+  static final String RESPELLED_METADATA = "respelled/metadata/00001.metadata.json";
 
   @TempDir static Path tables;
 
@@ -27,6 +28,7 @@ abstract class LocalIcebergTableSupport extends ProtocolApiSupport {
   static void startLocalIcebergServer() {
     write(TRIPS_METADATA, metadata(location("trips")));
     write("elsewhere/metadata/00001.metadata.json", metadata(location("elsewhere")));
+    write(RESPELLED_METADATA, metadata(location("respelled")));
     Properties properties = new Properties();
     properties.setProperty("catalog.local.file", write("local-catalog.yml", catalog()).toString());
     restartServer(properties);
@@ -64,6 +66,7 @@ abstract class LocalIcebergTableSupport extends ProtocolApiSupport {
         LocalIcebergTableSupport.class.getResourceAsStream("/local-catalog-iceberg.yml")) {
       return new String(in.readAllBytes(), StandardCharsets.UTF_8)
           .replace("${tables}", tables.toUri().toString())
+          .replace("${tablesFileUri}", tables.toFile().toURI().toString())
           .replace("${aliceToken}", ALICE);
     } catch (IOException e) {
       throw new UncheckedIOException(e);

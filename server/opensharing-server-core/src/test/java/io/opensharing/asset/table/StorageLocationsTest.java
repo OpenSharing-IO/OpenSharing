@@ -7,8 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.opensharing.exception.CatalogException;
+import java.nio.file.Path;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class StorageLocationsTest {
 
@@ -39,6 +41,33 @@ class StorageLocationsTest {
           assertFalse(StorageLocations.same(slashes + "x", "s3://bucket/table"));
           assertTrue(StorageLocations.same(slashes, "s3://bucket/table"));
         });
+  }
+
+  @Test
+  void icebergPathsCompareEquivalentLocalLocationsAsEqual(@TempDir Path tables) {
+    // Path.toUri() and File.toURI() spell the same directory differently.
+    String root = tables.toUri().toString();
+    String metadata = tables.toFile().toURI() + "trips/metadata/v1.json";
+    assertTrue(root.startsWith("file:///"));
+    assertTrue(metadata.startsWith("file:/") && !metadata.startsWith("file:///"));
+    // Both, and the bare path, compare as the same local tree.
+    assertTrue(
+        StorageLocations.covers(
+            StorageLocations.icebergPath(root), StorageLocations.icebergPath(metadata)));
+    assertTrue(
+        StorageLocations.covers(
+            StorageLocations.icebergPath(tables.toString()),
+            StorageLocations.icebergPath(metadata)));
+    // A path that climbs out of the directory is not under it.
+    assertFalse(
+        StorageLocations.covers(
+            StorageLocations.icebergPath(root + "trips/"),
+            StorageLocations.icebergPath(root + "trips/../elsewhere/v1.json")));
+  }
+
+  @Test
+  void rejectsAMalformedLocalLocationAsACatalogFailure() {
+    assertThrows(CatalogException.class, () -> StorageLocations.icebergPath("file:relative/x"));
   }
 
   @Test

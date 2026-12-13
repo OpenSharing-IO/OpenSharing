@@ -1,7 +1,10 @@
 package io.opensharing.asset.table;
 
 import io.opensharing.exception.CatalogException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemNotFoundException;
+import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Set;
 
@@ -102,7 +105,26 @@ public final class StorageLocations {
       }
       return "s3://" + object.bucket() + "/" + object.key();
     }
+    if ("file".equals(scheme)) {
+      return localUri(location);
+    }
     return location;
+  }
+
+  /**
+   * A local location as a normalized {@code file:///} URI, so that {@code file:/x}, {@code
+   * file:///x} and the bare path {@code /x} compare equal.
+   */
+  private static String localUri(String location) {
+    try {
+      Path path =
+          location.regionMatches(true, 0, "file:", 0, 5)
+              ? Path.of(URI.create(location))
+              : Path.of(location);
+      return path.toAbsolutePath().normalize().toUri().toString();
+    } catch (IllegalArgumentException | FileSystemNotFoundException malformed) {
+      throw new CatalogException("malformed local location '" + location + "'", malformed);
+    }
   }
 
   public static String encodePath(String key) {

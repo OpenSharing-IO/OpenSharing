@@ -1,4 +1,4 @@
-# Iceberg endpoint test catalog; tests replace ${tables} and ${aliceToken}.
+# Iceberg endpoint test catalog; tests replace ${tables}, ${tablesFileUri} and ${aliceToken}.
 principals:
   - bearerToken: ${aliceToken}
     userId: catalog-alice-id
@@ -34,3 +34,8 @@ assets:
   - identifier: main.lake.unpointed
     storageLocation: ${tables}unpointed/
     format: iceberg
+  # The same tables directory as ${tables}, spelled file:/ as File.toURI() does.
+  - identifier: main.lake.respelled
+    storageLocation: ${tables}respelled/
+    format: iceberg
+    metadataLocation: ${tablesFileUri}respelled/metadata/00001.metadata.json
