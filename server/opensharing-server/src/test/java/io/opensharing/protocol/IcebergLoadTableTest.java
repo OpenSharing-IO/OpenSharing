@@ -53,8 +53,16 @@ class IcebergLoadTableTest extends LocalIcebergTableSupport {
     assertTrue(config.path("s3.access-key-id").asText().startsWith("ASIA"));
     assertTrue(config.has("s3.secret-access-key"));
     assertTrue(config.path("s3.session-token-expires-at-ms").asLong() > 0);
-    // Clients that predate storage-credentials read the same properties from config.
-    assertEquals(config, body.path("config"));
+    // Iceberg's S3 refresher refreshes only credentials whose prefix is s3://, and these are for
+    // the local table's file:// location, so config names no refresher for them.
+    JsonNode legacyConfig = body.path("config");
+    assertTrue(legacyConfig.path("client.refresh-credentials-endpoint").isMissingNode());
+    // Credential values remain the same in both representations.
+    config.fields()
+        .forEachRemaining(
+            entry -> assertEquals(entry.getValue(), legacyConfig.path(entry.getKey())));
+    // The endpoint is not copied into the storage credential itself.
+    assertTrue(config.path("client.refresh-credentials-endpoint").isMissingNode());
   }
 
   /** As the Iceberg REST spec defines, credentials are only vended to a client that asks. */
