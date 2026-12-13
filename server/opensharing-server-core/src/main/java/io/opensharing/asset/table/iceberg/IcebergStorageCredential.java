@@ -39,6 +39,9 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
   static final String ADLS_SAS_TOKEN_EXPIRES_AT_MS = "adls.sas-token-expires-at-ms.";
   static final String GCS_OAUTH2_TOKEN = "gcs.oauth2.token";
   static final String GCS_OAUTH2_TOKEN_EXPIRES_AT = "gcs.oauth2.token-expires-at";
+  static final String S3_REFRESH_ENDPOINT = "client.refresh-credentials-endpoint";
+  static final String GCS_REFRESH_ENDPOINT = "gcs.oauth2.refresh-credentials-endpoint";
+  static final String ADLS_REFRESH_ENDPOINT = "adls.refresh-credentials-endpoint";
 
   private static final Pattern STORAGE_NAME =
       Pattern.compile("[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*");
@@ -124,25 +127,42 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
   /** Legacy loadTable config, including the refresh endpoint when the credential can expire. */
   public Map<String, String> configWithRefreshEndpoint(String endpoint) {
     Map<String, String> result = new LinkedHashMap<>(config);
-    if (config.containsKey(S3_SESSION_TOKEN)
-        && config.containsKey(S3_SESSION_TOKEN_EXPIRES_AT_MS)) {
-      result.put("client.refresh-credentials-endpoint", endpoint);
-    } else if (config.containsKey(GCS_OAUTH2_TOKEN)
-        && config.containsKey(GCS_OAUTH2_TOKEN_EXPIRES_AT)) {
-      result.put("gcs.oauth2.refresh-credentials-endpoint", endpoint);
-    } else if (config.keySet().stream()
-        .anyMatch(key -> key.startsWith(ADLS_SAS_TOKEN_EXPIRES_AT_MS))) {
-      result.put("adls.refresh-credentials-endpoint", endpoint);
+    String refresher = refreshEndpointProperty();
+    if (refresher != null) {
+      result.put(refresher, endpoint);
     }
     return Map.copyOf(result);
   }
 
+  /** The property naming the refresh endpoint of this credential's file IO, or null if none. */
+  private String refreshEndpointProperty() {
+    if (config.containsKey(S3_SESSION_TOKEN)
+        && config.containsKey(S3_SESSION_TOKEN_EXPIRES_AT_MS)) {
+      return S3_REFRESH_ENDPOINT;
+    } else if (config.containsKey(GCS_OAUTH2_TOKEN)
+        && config.containsKey(GCS_OAUTH2_TOKEN_EXPIRES_AT)) {
+      return GCS_REFRESH_ENDPOINT;
+    } else if (config.keySet().stream()
+        .anyMatch(key -> key.startsWith(ADLS_SAS_TOKEN_EXPIRES_AT_MS))) {
+      return ADLS_REFRESH_ENDPOINT;
+    }
+    return null;
+  }
+
   /**
    * Legacy loadTable config, for clients that read only it: the properties of all {@code
-   * credentials}, most specific first, and the first credential's refresh endpoint. A property two
-   * credentials both set, such as S3's single access key, keeps the most specific credential's
-   * value. Properties keyed by storage account, such as Azure's {@code adls.sas-token.<account>},
-   * are kept for every account, so such a client also reads the table's files in other accounts.
+   * credentials}, most specific first, and the refresh endpoints Iceberg's file IO can use with
+   * them. A property two credentials both set, such as S3's single access key, keeps the most
+   * specific credential's value. Properties keyed by storage account, such as Azure's {@code
+   * adls.sas-token.<account>}, are kept for every account, so such a client also reads the table's
+   * files in other accounts.
+   *
+   * <p>Clients that read {@code storage-credentials} also apply config to each of them, and a
+   * refresher replaces the credentials of its storage with those {@code loadCredentials} returns.
+   * Iceberg's S3 and GCS refreshers accept exactly one credential of their storage, and its ADLS
+   * refresher one per storage account, so each endpoint is advertised only when {@code
+   * credentials} meet that and the credentials can expire. Otherwise the client keeps the
+   * credentials it was given.
    */
   public static Map<String, String> legacyConfig(
       List<IcebergStorageCredential> credentials, String endpoint) {
@@ -150,8 +170,46 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
     for (IcebergStorageCredential credential : credentials) {
       credential.config().forEach(result::putIfAbsent);
     }
-    credentials.get(0).configWithRefreshEndpoint(endpoint).forEach(result::putIfAbsent);
+    List<IcebergStorageCredential> s3 = inScheme(credentials, "s3");
+    if (s3.size() == 1 && S3_REFRESH_ENDPOINT.equals(s3.get(0).refreshEndpointProperty())) {
+      result.put(S3_REFRESH_ENDPOINT, endpoint);
+    }
+    List<IcebergStorageCredential> gcs = inScheme(credentials, "gs");
+    if (gcs.size() == 1 && GCS_REFRESH_ENDPOINT.equals(gcs.get(0).refreshEndpointProperty())) {
+      result.put(GCS_REFRESH_ENDPOINT, endpoint);
+    }
+    List<IcebergStorageCredential> adls =
+        credentials.stream()
+            .filter(credential -> StorageLocations.AZURE_SCHEMES.contains(scheme(credential)))
+            .toList();
+    boolean adlsRefreshable =
+        adls.stream().allMatch(c -> ADLS_REFRESH_ENDPOINT.equals(c.refreshEndpointProperty()));
+    long accounts = adls.stream().map(IcebergStorageCredential::azureHost).distinct().count();
+    if (!adls.isEmpty() && adlsRefreshable && accounts == adls.size()) {
+      result.put(ADLS_REFRESH_ENDPOINT, endpoint);
+    }
     return Map.copyOf(result);
+  }
+
+  /** The credentials whose prefix starts with {@code scheme}, as Iceberg's refreshers pick them. */
+  private static List<IcebergStorageCredential> inScheme(
+      List<IcebergStorageCredential> credentials, String scheme) {
+    return credentials.stream()
+        .filter(credential -> credential.prefix().startsWith(scheme))
+        .toList();
+  }
+
+  /** The lowercase scheme of the credential's prefix. */
+  private static String scheme(IcebergStorageCredential credential) {
+    return StorageLocations.scheme(credential.prefix());
+  }
+
+  /** The storage account host of an Azure credential's prefix, case-insensitively. */
+  private String azureHost() {
+    String rest = prefix.substring(prefix.indexOf("://") + 3);
+    int slash = rest.indexOf('/');
+    String authority = slash < 0 ? rest : rest.substring(0, slash);
+    return authority.substring(authority.indexOf('@') + 1).toLowerCase(Locale.ROOT);
   }
 
   private static void s3(Map<String, String> config, StorageCredentials minted, String expiresAt) {
