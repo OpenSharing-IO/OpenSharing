@@ -2,6 +2,7 @@ package io.opensharing.protocol;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.opensharing.TestServer;
 import io.opensharing.TestServer.Response;
 import io.opensharing.asset.SharedDataObjectEntity;
@@ -68,6 +69,11 @@ public abstract class ProtocolApiSupport {
 
   /** Creates a TOKEN recipient, redeems its activation URL, and returns the bearer token. */
   protected static String createAndActivateRecipient(String name) {
+    return createAndActivateRecipientProfile(name).path("bearerToken").asText();
+  }
+
+  /** Creates a token recipient owned by Alice and returns the profile its activation link serves. */
+  protected static JsonNode createAndActivateRecipientProfile(String name) {
     Response created =
         server.post(
             PROVIDER + "/recipients",
@@ -79,7 +85,7 @@ public abstract class ProtocolApiSupport {
         URI.create(created.body().path("activationUrl").asText()).getPath();
     Response profile = server.get(activationPath, null);
     assertEquals(200, profile.status());
-    return profile.body().path("bearerToken").asText();
+    return profile.body();
   }
 
   /** Kernel's report on a version or timestamp the log cannot answer. */

@@ -2,6 +2,7 @@ package io.opensharing.protocol;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -18,9 +19,9 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * A recipient reads a shared Iceberg table through Spark's Iceberg REST catalog, configured the
- * way a profile file says: its {@code icebergEndpoint}, its bearer token, and the share as the
- * warehouse. The provider writes the table with Spark into a local Hadoop catalog, and the server's
+ * A recipient reads a shared Iceberg table through Spark's Iceberg REST catalog, configured from
+ * the profile file its activation link serves: its {@code icebergEndpoint}, its bearer token, and
+ * the share as the warehouse. The provider writes the table with Spark into a local Hadoop catalog, and the server's
  * local catalog points at its current metadata, so the case needs no cloud credentials.
  */
 @Timeout(600)
@@ -92,17 +93,16 @@ class SparkIcebergRestCatalogIntegrationTest extends ProtocolApiSupport {
     // Share the table as rides.trips with a recipient.
     createShare("iceberg-spark");
     addObject("iceberg-spark", "TABLE", "main.lake.trips", "rides.trips");
-    String bearer = createAndActivateRecipient("iceberg-spark-partner");
+    JsonNode profile = createAndActivateRecipientProfile("iceberg-spark-partner");
     grant("iceberg-spark", "iceberg-spark-partner");
 
-    // Configure Spark's Iceberg REST catalog the way the profile file says.
-    String icebergEndpoint = "http://127.0.0.1:" + server.server().port() + PROTOCOL + "/iceberg";
+    // Configure Spark's Iceberg REST catalog from the activated profile file.
     String shared = "spark.sql.catalog.shared";
     spark.conf().set(shared, "org.apache.iceberg.spark.SparkCatalog");
     spark.conf().set(shared + ".type", "rest");
-    spark.conf().set(shared + ".uri", icebergEndpoint);
+    spark.conf().set(shared + ".uri", profile.path("icebergEndpoint").asText());
     spark.conf().set(shared + ".warehouse", "iceberg-spark");
-    spark.conf().set(shared + ".token", bearer);
+    spark.conf().set(shared + ".token", profile.path("bearerToken").asText());
     spark.conf().set(shared + ".header.X-Iceberg-Access-Delegation", "vended-credentials");
 
     // Spark lists the share's namespace and its table.
