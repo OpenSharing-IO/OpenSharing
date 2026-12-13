@@ -265,29 +265,28 @@ public final class IcebergRestCatalogService {
   }
 
   /**
-   * {@code POST /v1/shares/{share}/namespaces/{namespace}/tables/{table}/metrics}: logs the report
-   * an Iceberg client sends after reading a table, as received, and does nothing else with it. The
-   * scan ran on the recipient's engine, so there is nothing for the provider to act on.
+   * {@code POST /v1/shares/{share}/namespaces/{namespace}/tables/{table}/metrics}: accepts the
+   * report an Iceberg client sends after reading a table and discards it, logging only which table
+   * it was for. The scan ran on the recipient's engine, so there is nothing for the provider to act
+   * on, and the report is the recipient's text, which is kept out of the provider's log.
    */
   @Post("/v1/shares/{share}/namespaces/{namespace}/tables/{table}/metrics")
   public HttpResponse reportMetrics(
       ServiceRequestContext ctx,
       @Param String share,
       @Param String namespace,
-      @Param String table,
-      String report) {
+      @Param String table) {
     RecipientPrincipal recipient = RecipientTokenDecorator.recipient(ctx);
     String shareName = ObjectNames.normalize(share);
     String schemaAlias = ObjectNames.normalize(namespace);
     String tableAlias = ObjectNames.normalize(table);
     asNoSuchTable(() -> catalog.requireTable(recipient, shareName, schemaAlias, tableAlias));
     log.info(
-        "Recipient {} reported metrics for '{}.{}' in share '{}': {}",
+        "Recipient {} reported metrics for '{}.{}' in share '{}'; the report is discarded",
         recipient.recipientId(),
         schemaAlias,
         tableAlias,
-        shareName,
-        report);
+        shareName);
     return HttpResponse.of(HttpStatus.NO_CONTENT);
   }
 
