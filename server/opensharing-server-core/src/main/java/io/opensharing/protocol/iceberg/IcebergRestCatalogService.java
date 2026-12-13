@@ -207,7 +207,7 @@ public final class IcebergRestCatalogService {
     return new LoadTableResponse(
         loaded.metadataLocation(),
         loaded.metadata(),
-        loaded.credentials().get(0).config(),
+        LoadTableResponse.legacyConfig(loaded.credentials()),
         loaded.credentials());
   }
 
