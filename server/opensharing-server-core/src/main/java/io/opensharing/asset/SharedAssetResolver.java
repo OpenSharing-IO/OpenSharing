@@ -4,6 +4,7 @@ import io.opensharing.auth.AuthContext;
 import io.opensharing.auth.UserContext;
 import io.opensharing.catalog.Asset;
 import io.opensharing.catalog.CatalogConnector;
+import io.opensharing.catalog.ResolveOptions;
 import io.opensharing.catalog.ResolvedAsset;
 import io.opensharing.exception.AssetAccessDeniedException;
 import io.opensharing.exception.AssetNotFoundException;
@@ -30,7 +31,7 @@ public final class SharedAssetResolver {
     Asset catalogAsset = new Asset(sharedObject.getType(), sharedObject.getFullName());
     ResolvedAsset resolvedAsset;
     try {
-      resolvedAsset = catalog.resolveAsset(catalogAsset, auth);
+      resolvedAsset = catalog.resolveAsset(catalogAsset, ResolveOptions.DEFAULT, auth);
     } catch (AssetNotFoundException dropped) {
       return Optional.empty();
     }
