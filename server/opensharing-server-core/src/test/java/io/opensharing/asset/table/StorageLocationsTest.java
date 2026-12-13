@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.opensharing.exception.CatalogException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -68,6 +69,46 @@ class StorageLocationsTest {
   @Test
   void rejectsAMalformedLocalLocationAsACatalogFailure() {
     assertThrows(CatalogException.class, () -> StorageLocations.icebergPath("file:relative/x"));
+  }
+
+  @Test
+  void r2CredentialsCoverOnlyTheirOwnAccount() {
+    String accountA = "r2://bucket@a.r2.cloudflarestorage.com/t/";
+    // The same account covers its own table.
+    assertTrue(
+        StorageLocations.credentialCovers("r2://bucket@a.r2.cloudflarestorage.com/", accountA));
+    // Another account's bucket of the same name does not.
+    assertFalse(
+        StorageLocations.credentialCovers("r2://bucket@b.r2.cloudflarestorage.com/t/", accountA));
+    // An s3:// prefix, as Iceberg addresses R2, names no account and covers by bucket and key.
+    assertTrue(StorageLocations.credentialCovers("s3://bucket/t/", accountA));
+  }
+
+  @Test
+  void rootCredentialIsTheMostSpecificCoveringOne() {
+    List<String> prefixes = List.of("s3://bucket/", "s3://other/x/y/z/", "s3://bucket/t/");
+    // The table's own credential, not the longer one elsewhere or the bucket-wide one.
+    assertEquals(2, StorageLocations.rootCredential(prefixes, "s3://bucket/t/", false));
+    assertEquals(2, StorageLocations.rootCredential(prefixes, "s3://bucket/t/", true));
+    // None covers a table in another bucket.
+    assertEquals(-1, StorageLocations.rootCredential(prefixes, "s3://moved/t/", true));
+  }
+
+  @Test
+  void rootCredentialSeesARecordedRootStaleAfterAMoveInTheSameBucket() {
+    // The table moved from s3://bucket/old/ to s3://bucket/new/; the catalog also vends the bucket.
+    List<String> prefixes = List.of("s3://bucket/new/", "s3://bucket/");
+    // The bucket-wide credential still covers the recorded root, but it is not the table's.
+    assertEquals(-1, StorageLocations.rootCredential(prefixes, "s3://bucket/old/", true));
+    // For a current root, such as loadTable's, the bucket-wide credential covers it.
+    assertEquals(1, StorageLocations.rootCredential(prefixes, "s3://bucket/old/", false));
+    // R2 accounts count: another account's bucket of the same name covers nothing.
+    assertEquals(
+        -1,
+        StorageLocations.rootCredential(
+            List.of("r2://bucket@b.r2.cloudflarestorage.com/t/"),
+            "r2://bucket@a.r2.cloudflarestorage.com/t/",
+            true));
   }
 
   @Test

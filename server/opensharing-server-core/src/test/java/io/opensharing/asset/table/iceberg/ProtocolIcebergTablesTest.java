@@ -101,6 +101,37 @@ class ProtocolIcebergTablesTest {
   }
 
   @Test
+  void refreshKeepsCatalogOrderAfterAMoveInTheSameBucket() {
+    // The table moved from s3://bucket/old/ to s3://bucket/new/, and the catalog also vends the
+    // bucket, which still covers the recorded location.
+    List<StorageCredentials> credentials =
+        List.of(
+            credential("s3://bucket/new/", CloudProvider.AWS),
+            credential("s3://bucket/", CloudProvider.AWS));
+    // The bucket-wide credential is not promoted ahead of the table's own.
+    assertEquals(
+        List.of("s3://bucket/new/", "s3://bucket/"),
+        refreshCredentials(credentials, "s3://bucket/old/").stream()
+            .map(IcebergStorageCredential::prefix)
+            .toList());
+  }
+
+  @Test
+  void refreshDoesNotMatchAnotherR2AccountsBucket() {
+    // A bucket of the same name in another R2 account, after a bucket-wide one in this account.
+    List<StorageCredentials> credentials =
+        List.of(
+            credential("r2://bucket@a.r2.cloudflarestorage.com/", CloudProvider.R2),
+            credential("r2://bucket@b.r2.cloudflarestorage.com/t/", CloudProvider.R2));
+    // The other account's table credential is not taken for this account's table.
+    assertEquals(
+        List.of("s3://bucket/", "s3://bucket/t/"),
+        refreshCredentials(credentials, "r2://bucket@a.r2.cloudflarestorage.com/t/").stream()
+            .map(IcebergStorageCredential::prefix)
+            .toList());
+  }
+
+  @Test
   void refreshComparesNormalizedR2Locations() {
     // The catalog may vend credentials in either R2 or Iceberg S3 path form.
     List<StorageCredentials> credentials =

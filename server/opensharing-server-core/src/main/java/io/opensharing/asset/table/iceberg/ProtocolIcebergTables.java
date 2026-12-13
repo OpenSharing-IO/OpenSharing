@@ -220,21 +220,16 @@ public class ProtocolIcebergTables {
       throw new CatalogException(
           "catalog returned no read credentials for table '" + tableName + "'");
     }
-    String normalizedRoot =
-        root == null || root.isBlank() ? null : StorageLocations.icebergPath(root);
     List<IcebergStorageCredential> credentials = new ArrayList<>();
-    int covering = -1;
-    int longest = -1;
     for (StorageCredentials candidate : readCredentials) {
-      String prefix = StorageLocations.icebergCredentialPath(candidate.prefix());
       credentials.add(IcebergStorageCredential.from(candidate));
-      if (normalizedRoot != null
-          && StorageLocations.covers(prefix, normalizedRoot)
-          && prefix.length() > longest) {
-        covering = credentials.size() - 1;
-        longest = prefix.length();
-      }
     }
+    // Without required, root is the location the share recorded, which may be stale.
+    int covering =
+        root == null || root.isBlank()
+            ? -1
+            : StorageLocations.rootCredential(
+                readCredentials.stream().map(StorageCredentials::prefix).toList(), root, !required);
     if (covering < 0 && required) {
       throw new CatalogException(
           "catalog returned no read credentials covering '"

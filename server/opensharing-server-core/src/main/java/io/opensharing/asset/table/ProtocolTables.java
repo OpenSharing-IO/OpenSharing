@@ -200,8 +200,9 @@ public class ProtocolTables {
 
   /**
    * All read credentials the catalog vends for the table's current location, identified by the
-   * share's recorded name and catalog asset id, without resolving it. If the recorded location is
-   * no longer covered, warn about a possible move. Dropped, replaced, and inaccessible tables are
+   * share's recorded name and catalog asset id, without resolving it. If no credential is for the
+   * recorded location, as {@link StorageLocations#rootCredential} decides, warn about a possible
+   * move. Dropped, replaced, and inaccessible tables are
    * reported as missing by alias. An empty catalog response is a catalog error.
    */
   public List<StorageCredentials> readCredentialsForSharedTable(
@@ -217,12 +218,11 @@ public class ProtocolTables {
       String recordedLocation = sharedTable.getStorageLocation();
       if (recordedLocation != null
           && !recordedLocation.isBlank()
-          && credentials.stream()
-              .noneMatch(
-                  candidate ->
-                      StorageLocations.covers(
-                          StorageLocations.icebergCredentialPath(candidate.prefix()),
-                          StorageLocations.icebergPath(recordedLocation)))) {
+          && StorageLocations.rootCredential(
+                  credentials.stream().map(StorageCredentials::prefix).toList(),
+                  recordedLocation,
+                  true)
+              < 0) {
         log.warn(
             "Table '{}' in share '{}' seems to have moved: recorded location '{}', credential"
                 + " prefixes {}",
