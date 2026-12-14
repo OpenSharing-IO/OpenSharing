@@ -1,16 +1,21 @@
-# Volume Sharing
+# Volumes
 
-This is a proposal to support volume sharing in the OpenSharing Protocol.
+A volume is a shared directory in cloud storage. The protocol places no constraints on the format or structure of the files in it, so a provider can share arbitrary files, such as ML model artifacts, agent skills, raw data files or images, without structuring them as tables.
 
-## Motivation
+A recipient reads a volume's files directly from cloud storage, as with [directory-based table access](TABLES.md#generate-temporary-table-credential): the server issues temporary cloud credentials scoped to the volume's storage location, and the recipient uses them with the cloud storage API.
 
-We propose to add **Volume** as a new asset type in the [OpenSharing protocol](https://github.com/OpenSharing-IO/OpenSharing) to enable sharing of directory-based storage locations with recipients. Volume sharing allows providers to share unstructured data in the most general way — the protocol is agnostic to the contents of the volume, placing no constraints on the format or structure of the files within it. This allows providers to share access to arbitrary files (e.g., ML model artifacts, agent skills, raw data files, images) without requiring them to be structured as Delta tables.
+- [REST APIs](#rest-apis)
+    - [Volume Object](#volume-object)
+    - [List All Volumes in a Share](#list-all-volumes-in-a-share)
+    - [List Volumes in a Schema](#list-volumes-in-a-schema)
+    - [Get Volume](#get-volume)
+    - [Generate Temporary Volume Credentials](#generate-temporary-volume-credentials)
+    - [Errors](#errors)
+- [Credential Models](#credential-models)
 
-The credential model follows the same pattern as [directory-based table access](https://github.com/delta-io/delta-sharing/issues/782): the server issues temporary cloud credentials (STS tokens, SAS tokens, or GCP OAuth tokens) scoped to the volume's storage location, and the recipient uses those credentials to access files directly via the cloud storage API.
+## REST APIs
 
-## Protocol Changes
-
-The following new endpoints are introduced to support volume sharing.
+Here are the APIs to access volumes in the OpenSharing Protocol. All of the REST APIs use [bearer tokens for authorization](https://tools.ietf.org/html/rfc6750). The `{prefix}` of each API is configurable, and servers hosted by different providers may pick different prefixes.
 
 ### Volume Object
 
@@ -542,9 +547,12 @@ URL Parameters | **{share}**: The share name to query. It's case-insensitive.<br
 
 ### Generate Temporary Volume Credentials
 
-Generate temporary cloud credentials for accessing a volume's storage location. The response provides short-lived credentials scoped to the volume's `storageLocation`, which the recipient uses to access files directly via the cloud storage API.
+Generate temporary cloud credentials for a volume's storage location. The recipient uses them to read the volume's files directly through the cloud storage API. The credentials follow [GenerateTemporaryVolumeCredentials](https://github.com/unitycatalog/unitycatalog/blob/main/api/Apis/TemporaryCredentialsApi.md#generatetemporaryvolumecredentials) in UC OSS.
 
-The credential model follows the same pattern as [GenerateTemporaryTableCredentials](https://github.com/unitycatalog/unitycatalog/blob/main/api/Apis/TemporaryCredentialsApi.md#generatetemporaryvolumecredentials) in UC OSS.
+- **Scope:** the credentials should allow only reading and listing the volume's `storageLocation` and everything under it, with no write access. The scope ends at a `/`, so credentials for `s3://bucket/vol1` do not reach `s3://bucket/vol10/`.
+- **Lifetime:** credentials should be short-lived; 1 hour or less is recommended. Credentials issued before the recipient's bearer token expires stay valid until their own `expirationTime`, so they outlive the token by at most their lifetime. A server that checks every storage request itself, instead of handing out cloud credentials, should apply revocation immediately.
+- **Removal:** removing a volume from a share, or the recipient's access to the share, takes effect for credentials already issued when they expire.
+- **Response:** unlike [Generate Temporary Table Credential](TABLES.md#generate-temporary-table-credential), the response is not wrapped in `credentials` and has no `location`, since the credentials always cover the volume's `storageLocation`.
 
 <table>
 <tr>
@@ -563,8 +571,6 @@ The credential model follows the same pattern as [GenerateTemporaryTableCredenti
 <td>
 
 `Authorization: Bearer {token}`
-
-Optional: `Content-Type: application/json; charset=utf-8`
 </td>
 </tr>
 <tr>
@@ -583,6 +589,13 @@ Optional: `Content-Type: application/json; charset=utf-8`
 **{schema}**: The schema name to query. It's case-insensitive.
 
 **{volume}**: The volume name to query. It's case-insensitive.
+</td>
+</tr>
+<tr>
+<td>Request Body</td>
+<td>
+
+None. The server ignores a body if one is sent.
 </td>
 </tr>
 </table>
@@ -768,6 +781,16 @@ Only one of `awsTempCredentials`, `azureUserDelegationSas`, `gcpOauthToken`, or 
 </details>
 
 ---
+
+### Errors
+
+The volume APIs answer client errors with these status codes and `errorCode` values in the error body.
+
+| Status | errorCode | When |
+|---|---|---|
+| 400 | `INVALID_PARAMETER_VALUE` | A name or a paging argument (`maxResults`, `pageToken`) is invalid. |
+| 401 | `UNAUTHENTICATED` | The bearer token is missing, invalid or expired. |
+| 404 | `RESOURCE_DOES_NOT_EXIST` | The share, schema or volume does not exist, or the name is shared as another asset type. A share the recipient holds no grant on also answers 404, so a recipient cannot tell whether it exists. |
 
 ## Credential Models
 
