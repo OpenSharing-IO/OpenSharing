@@ -150,9 +150,9 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
    * <p>Clients that read {@code storage-credentials} also apply config to each of them, and a
    * refresher replaces the credentials of its storage with those {@code loadCredentials} returns.
    * Iceberg's S3 and GCS refreshers accept exactly one credential of their storage, and its ADLS
-   * refresher one per storage account, so each endpoint is advertised only when {@code
-   * credentials} meet that and the credentials can expire. Otherwise the client keeps the
-   * credentials it was given.
+   * refresher exactly one credential whose prefix contains the storage account's host, so each
+   * endpoint is advertised only when {@code credentials} meet that and the credentials can expire.
+   * Otherwise the client keeps the credentials it was given.
    */
   public static Map<String, String> legacyConfig(
       List<IcebergStorageCredential> credentials, String endpoint) {
@@ -174,8 +174,16 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
             .toList();
     boolean adlsRefreshable =
         adls.stream().allMatch(c -> ADLS_REFRESH_ENDPOINT.equals(c.refreshEndpointProperty()));
-    long accounts = adls.stream().map(IcebergStorageCredential::azureHost).distinct().count();
-    if (!adls.isEmpty() && adlsRefreshable && accounts == adls.size()) {
+    // Iceberg's ADLS refresher picks an account's credential as the one, of any storage, whose
+    // prefix contains the account's host, such as root.dfs.core.windows.net, so each host must be
+    // in exactly one prefix.
+    boolean oneCredentialPerHost =
+        adls.stream()
+            .map(IcebergStorageCredential::azureHost)
+            .allMatch(
+                host ->
+                    credentials.stream().filter(c -> c.prefix().contains(host)).count() == 1);
+    if (!adls.isEmpty() && adlsRefreshable && oneCredentialPerHost) {
       result.put(ADLS_REFRESH_ENDPOINT, endpoint);
     }
     return Map.copyOf(result);
@@ -194,12 +202,15 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
     return StorageLocations.scheme(credential.prefix());
   }
 
-  /** The storage account host of an Azure credential's prefix, case-insensitively. */
+  /**
+   * The storage account host of an Azure credential's prefix, as Iceberg's {@code ADLSLocation}
+   * reads it.
+   */
   private String azureHost() {
     String rest = prefix.substring(prefix.indexOf("://") + 3);
     int slash = rest.indexOf('/');
     String authority = slash < 0 ? rest : rest.substring(0, slash);
-    return authority.substring(authority.indexOf('@') + 1).toLowerCase(Locale.ROOT);
+    return authority.substring(authority.indexOf('@') + 1);
   }
 
   private static void s3(Map<String, String> config, StorageCredentials minted, String expiresAt) {
