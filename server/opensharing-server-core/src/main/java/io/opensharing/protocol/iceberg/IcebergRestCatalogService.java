@@ -24,8 +24,6 @@ import io.opensharing.http.Pagination;
 import io.opensharing.protocol.RecipientTokenDecorator;
 import io.opensharing.recipient.RecipientPrincipal;
 import io.opensharing.share.ShareEntity;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -93,10 +91,7 @@ public final class IcebergRestCatalogService {
       throw IcebergException.forbidden(
           "the warehouse is not a share the recipient holds SELECT on");
     }
-    // Clients put the prefix in request paths as is, so a share name with a reserved URI character
-    // such as # is percent-encoded. Share names have no / or space to escape differently.
-    String prefix = "shares/" + URLEncoder.encode(share.getName(), StandardCharsets.UTF_8);
-    return new ConfigResponse(Map.of(), Map.of("prefix", prefix), ENDPOINTS);
+    return new ConfigResponse(Map.of(), Map.of("prefix", prefix(share.getName())), ENDPOINTS);
   }
 
   /**
@@ -209,14 +204,23 @@ public final class IcebergRestCatalogService {
         loaded.metadata(),
         IcebergStorageCredential.legacyConfig(
             loaded.credentials(),
-            "v1/shares"
-                + StorageLocations.encodePath(ObjectNames.normalize(share))
+            "v1/"
+                + prefix(ObjectNames.normalize(share))
                 + "/namespaces"
                 + StorageLocations.encodePath(ObjectNames.normalize(namespace))
                 + "/tables"
                 + StorageLocations.encodePath(ObjectNames.normalize(table))
                 + "/credentials"),
         loaded.credentials());
+  }
+
+  /**
+   * The prefix under which a client addresses {@code shareName}. Clients put it in request paths as
+   * is, so the share name is percent-encoded, which a share name with a reserved URI character such
+   * as {@code #} needs.
+   */
+  static String prefix(String shareName) {
+    return "shares" + StorageLocations.encodePath(shareName);
   }
 
   /** Whether the client's comma-separated access delegation mechanisms include vended ones. */
