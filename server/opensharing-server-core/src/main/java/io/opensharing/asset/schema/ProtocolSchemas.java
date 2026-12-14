@@ -7,6 +7,7 @@ import io.opensharing.http.ListResponse;
 import io.opensharing.http.Pagination;
 import io.opensharing.recipient.RecipientPrincipal;
 import io.opensharing.share.ShareEntity;
+import java.util.List;
 
 /**
  * The schemas a recipient sees through the sharing protocol: the distinct schema aliases of the
@@ -33,6 +34,12 @@ public class ProtocolSchemas {
         pageToken,
         (offset, limit) -> sharedObjects.listSchemas(share, offset, limit),
         schemaAlias -> new SchemaResponse(schemaAlias, share.getName()));
+  }
+
+  /** All of the share's schema aliases, ordered by name, in one read. */
+  public List<String> listAll(RecipientPrincipal recipient, String shareName) {
+    ShareEntity share = protocolShares.requireGranted(recipient, shareName);
+    return sharedObjects.listSchemas(share, 0, Integer.MAX_VALUE);
   }
 
   /** Gets one schema of the share by its alias. */
