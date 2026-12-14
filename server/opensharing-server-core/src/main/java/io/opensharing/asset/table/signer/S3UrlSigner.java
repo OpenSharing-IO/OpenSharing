@@ -49,12 +49,15 @@ final class S3UrlSigner implements UrlSigner {
       if (region != null && !region.isBlank()) {
         builder.region(Region.of(region));
       }
-      // An S3-compatible store is addressed path-style at its endpoint.
       String endpoint = credentials.credentials().get(StorageCredentials.ENDPOINT);
       if (endpoint != null && !endpoint.isBlank()) {
+        String pathStyle = credentials.credentials().get(StorageCredentials.PATH_STYLE_ACCESS);
         builder
             .endpointOverride(URI.create(endpoint))
-            .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build());
+            .serviceConfiguration(
+                S3Configuration.builder()
+                    .pathStyleAccessEnabled(Boolean.parseBoolean(pathStyle))
+                    .build());
       }
     }
     S3Presigner presigner = builder.build();

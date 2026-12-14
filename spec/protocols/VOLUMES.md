@@ -616,7 +616,8 @@ Only one of `awsTempCredentials`, `azureUserDelegationSas`, `gcpOauthToken`, or 
     "secretAccessKey": "string",
     "sessionToken": "string",
     "s3Endpoint": "string",
-    "s3Region": "string"
+    "s3Region": "string",
+    "s3PathStyleAccess": true
   },
   "azureUserDelegationSas": {
     "sasToken": "string"

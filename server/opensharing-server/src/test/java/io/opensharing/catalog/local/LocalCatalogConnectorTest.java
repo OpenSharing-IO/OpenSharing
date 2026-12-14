@@ -299,6 +299,7 @@ class LocalCatalogConnectorTest {
       assertEquals("minted-session", minted.require(StorageCredentials.SESSION_TOKEN));
       assertEquals(endpoint, minted.require(StorageCredentials.ENDPOINT));
       assertEquals("eu-central-1", minted.require(StorageCredentials.REGION));
+      assertEquals("true", minted.require(StorageCredentials.PATH_STYLE_ACCESS));
       assertEquals(Instant.parse("2030-01-01T00:00:00Z"), minted.expiration());
 
       QueryParams request = assumeRole.get();
@@ -351,28 +352,41 @@ class LocalCatalogConnectorTest {
   }
 
   @Test
-  void refusesStsCredentialsForAWildcardInTheKey() {
-    LocalCatalogConnector connector =
-        connector(
-            """
-            credentials:
-              mode: STS
-              endpoint: http://127.0.0.1:1
-            assets:
-              - identifier: main.raw.wild
-                type: VOLUME
-                storageLocation: s3://bucket/vol*
-            """);
+  void refusesStsCredentialsItCannotScope() {
+    for (Map.Entry<String, String> location :
+        Map.of(
+                "s3://bucket/vol*", "wildcards",
+                "s3://bucket/", "no directory",
+                "s3://bucket", "no directory")
+            .entrySet()) {
+      LocalCatalogConnector connector =
+          connector(
+              """
+              credentials:
+                mode: STS
+                endpoint: http://127.0.0.1:1
+              assets:
+                - identifier: main.raw.vol
+                  type: VOLUME
+                  storageLocation: %s
+              """
+                  .formatted(location.getKey()));
 
-    CatalogException refused =
-        assertThrows(
-            CatalogException.class,
-            () ->
-                connector.getStorageCredentials(
-                    new CredentialRequest(
-                        AssetType.VOLUME, "main.raw.wild", null, null, StorageOperation.READ, null),
-                    AuthContext.of(ALICE)));
-    assertTrue(refused.getMessage().contains("wildcards"), refused.getMessage());
+      CatalogException refused =
+          assertThrows(
+              CatalogException.class,
+              () ->
+                  connector.getStorageCredentials(
+                      new CredentialRequest(
+                          AssetType.VOLUME,
+                          "main.raw.vol",
+                          null,
+                          null,
+                          StorageOperation.READ,
+                          null),
+                      AuthContext.of(ALICE)));
+      assertTrue(refused.getMessage().contains(location.getValue()), refused.getMessage());
+    }
   }
 
   @Test

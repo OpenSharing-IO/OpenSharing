@@ -63,7 +63,8 @@ public record TemporaryCredentials(
                   minted.require(StorageCredentials.SECRET_ACCESS_KEY),
                   minted.require(StorageCredentials.SESSION_TOKEN),
                   minted.credentials().get(StorageCredentials.ENDPOINT),
-                  minted.credentials().get(StorageCredentials.REGION)),
+                  minted.credentials().get(StorageCredentials.REGION),
+                  pathStyleAccess(minted)),
               null,
               null,
               null,
@@ -98,16 +99,26 @@ public record TemporaryCredentials(
     };
   }
 
+  /** Required with an S3-compatible endpoint, which also needs a region; absent otherwise. */
+  private static Boolean pathStyleAccess(StorageCredentials minted) {
+    if (minted.credentials().get(StorageCredentials.ENDPOINT) == null) {
+      return null;
+    }
+    minted.require(StorageCredentials.REGION);
+    return Boolean.valueOf(minted.require(StorageCredentials.PATH_STYLE_ACCESS));
+  }
+
   /**
    * The keys are live cloud secrets and must never be logged. {@code s3Endpoint} is set only for an
-   * S3-compatible store, which is addressed path-style.
+   * S3-compatible store, and then {@code s3Region} and {@code s3PathStyleAccess} are set too.
    */
   public record AwsTempCredentials(
       String accessKeyId,
       String secretAccessKey,
       String sessionToken,
       String s3Endpoint,
-      String s3Region) {
+      String s3Region,
+      Boolean s3PathStyleAccess) {
 
     @Override
     public String toString() {

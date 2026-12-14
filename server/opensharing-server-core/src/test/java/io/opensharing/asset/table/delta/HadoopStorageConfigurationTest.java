@@ -51,7 +51,8 @@ class HadoopStorageConfigurationTest {
                     StorageCredentials.SECRET_ACCESS_KEY, "secret",
                     StorageCredentials.SESSION_TOKEN, "session",
                     StorageCredentials.ENDPOINT, "http://minio.example.com:9000",
-                    StorageCredentials.REGION, "us-east-1"),
+                    StorageCredentials.REGION, "us-east-1",
+                    StorageCredentials.PATH_STYLE_ACCESS, "true"),
                 Instant.now().plus(Duration.ofHours(1))),
             location);
 

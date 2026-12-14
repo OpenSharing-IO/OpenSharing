@@ -25,6 +25,9 @@ public record StorageCredentials(
   /** Endpoint of an S3-compatible store; absent for AWS S3. */
   public static final String ENDPOINT = "endpoint";
 
+  /** {@code "true"} when the store at {@link #ENDPOINT} takes the bucket in the path. */
+  public static final String PATH_STYLE_ACCESS = "pathStyleAccess";
+
   // Azure
   /** Shared Access Signature token scoped to the storage prefix. */
   public static final String SAS_TOKEN = "sasToken";

@@ -298,7 +298,7 @@ public final class LocalCatalogConnector implements CatalogConnector {
   /**
    * Read and list credentials for the location's prefix and everything under it, minted with
    * AssumeRole and a session policy. The prefix ends at a {@code /}, so {@code vol1} does not reach
-   * {@code vol10}.
+   * {@code vol10}. An S3-compatible store is addressed path-style, in us-east-1 unless configured.
    */
   private StorageCredentials stsCredentials(String location, Duration ttl) {
     if (providerFor(location) != CloudProvider.AWS) {
@@ -307,12 +307,12 @@ public final class LocalCatalogConnector implements CatalogConnector {
     }
     URI uri = URI.create(location);
     String bucket = uri.getHost();
-    String path = uri.getPath().replaceFirst("^/", "");
+    String path = directory(uri, location);
     if (path.contains("*") || path.contains("?")) {
       throw new CatalogException(
           "cannot scope STS credentials to '" + location + "': IAM reads '*' and '?' as wildcards");
     }
-    String prefix = path.isEmpty() || path.endsWith("/") ? path : path + "/";
+    String prefix = path + "/";
     Duration duration = ttl.compareTo(MIN_STS_TTL) < 0 ? MIN_STS_TTL : ttl;
     AssumeRoleResponse response;
     try {
@@ -334,8 +334,9 @@ public final class LocalCatalogConnector implements CatalogConnector {
     values.put(StorageCredentials.SESSION_TOKEN, minted.sessionToken());
     if (credentials.endpoint() != null) {
       values.put(StorageCredentials.ENDPOINT, credentials.endpoint());
-    }
-    if (credentials.region() != null) {
+      values.put(StorageCredentials.PATH_STYLE_ACCESS, "true");
+      values.put(StorageCredentials.REGION, stsRegion(credentials));
+    } else if (credentials.region() != null) {
       values.put(StorageCredentials.REGION, credentials.region());
     }
     return new StorageCredentials(location, CloudProvider.AWS, values, minted.expiration());
@@ -470,12 +471,15 @@ public final class LocalCatalogConnector implements CatalogConnector {
 
   /** Signs with the default AWS credentials chain: environment, system properties or profile. */
   private static StsClient stsClient(LocalCatalogFile.Credentials config) {
-    String region = config.region() == null ? DEFAULT_STS_REGION : config.region();
-    StsClientBuilder builder = StsClient.builder().region(Region.of(region));
+    StsClientBuilder builder = StsClient.builder().region(Region.of(stsRegion(config)));
     if (config.endpoint() != null) {
       builder.endpointOverride(URI.create(config.endpoint()));
     }
     return builder.build();
+  }
+
+  private static String stsRegion(LocalCatalogFile.Credentials config) {
+    return config.region() == null ? DEFAULT_STS_REGION : config.region();
   }
 
   private static CloudProvider providerFor(String location) {
