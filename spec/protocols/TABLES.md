@@ -77,7 +77,7 @@ Note: `location` if present must point to the root directory of the table: where
 
 Note: `auxiliaryLocations` is optional and lists extra storage locations for table files (usually no more than one). These should be supported in the `location` field of the [GenerateTemporaryTableCredential](#generate-temporary-table-credential) request body. Most tables use only the root directory, but if some files are stored elsewhere, the delta log in the root will include absolute paths to them. If a client can't read from an auxiliary location, it should fall back to URL access (if available) or fail the request.
 
-Note: `format` is optional and lists the formats the table can be read in: `delta`, `iceberg`, or both, the same values as the comma-separated `format` of [Get Table](#get-table). It tells the client which set of APIs to read each table with, without calling Get Table for every table.
+Note: `format` is optional and lists the formats the table can be read in: `delta`, `iceberg`, or both. It tells the client which set of APIs to read each table with, without calling Get Table for every table.
 
 Note: `accessModes` represents the supported access modes for the table. This can be `url`, `dir`, or both. If `url` is present, the [QueryTable](#read-data-from-a-table) API should be implemented for the table; it serves files from the delta log, so it requires the `delta` format. If `dir` is present, the client reads the table's files directly with temporary credentials from the API of its format: [GenerateTemporaryTableCredential](#generate-temporary-table-credential) for `delta`, and the [Iceberg REST catalog](#access-iceberg-tables)'s `loadTable` vended credentials and `loadCredentials` for `iceberg`. If this field is not present, the client will assume that the server only supports url based access. So a table whose only format is `iceberg` has `accessModes` `["dir"]`.
 
@@ -332,7 +332,7 @@ Note: `location` if present must point to the root directory of the table: where
 
 Note: `auxiliaryLocations` is optional and lists extra storage locations for table files (usually no more than one). These should be supported in the `location` field of the [GenerateTemporaryTableCredential](#generate-temporary-table-credential) request body. Most tables use only the root directory, but if some files are stored elsewhere, the delta log in the root will include absolute paths to them. If a client can't read from an auxiliary location, it should fall back to URL access (if available) or fail the request. 
 
-Note: `format` is optional and lists the formats the table can be read in: `delta`, `iceberg`, or both, the same values as the comma-separated `format` of [Get Table](#get-table). It tells the client which set of APIs to read each table with, without calling Get Table for every table.
+Note: `format` is optional and lists the formats the table can be read in: `delta`, `iceberg`, or both. It tells the client which set of APIs to read each table with, without calling Get Table for every table.
 
 Note: `accessModes` represents the supported access modes for the table. This can be `url`, `dir`, or both. If `url` is present, the [QueryTable](#read-data-from-a-table) API should be implemented for the table; it serves files from the delta log, so it requires the `delta` format. If `dir` is present, the client reads the table's files directly with temporary credentials from the API of its format: [GenerateTemporaryTableCredential](#generate-temporary-table-credential) for `delta`, and the [Iceberg REST catalog](#access-iceberg-tables)'s `loadTable` vended credentials and `loadCredentials` for `iceberg`. If this field is not present, the client will assume that the server only supports url based access. So a table whose only format is `iceberg` has `accessModes` `["dir"]`.
 
@@ -566,11 +566,11 @@ URL Parameters | **{share}**: The share name to query. It's case-insensitive.<br
   "share": "string",
   "shareId": "string",
   "id": "string",
-  "format": "string"
+  "format": ["delta","iceberg"]
 }
 ```
 
-Note: Supported values for `format` are `delta` and `iceberg` for now, which indicates which set of APIs should be used to access the shared table. Can be a list of supported formats separated by comma `,`.
+Note: `format` is optional and lists the formats the table can be read in: `delta`, `iceberg`, or both. It tells the client which set of APIs to read the table with.
 
 </td>
 </tr>

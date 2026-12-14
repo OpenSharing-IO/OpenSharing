@@ -14,32 +14,36 @@ import com.linecorp.armeria.server.Server;
 import io.opensharing.auth.AuthContext;
 import io.opensharing.auth.Privilege;
 import io.opensharing.auth.UserContext;
-import io.opensharing.exception.AssetAccessDeniedException;
 import io.opensharing.catalog.Asset;
 import io.opensharing.catalog.AssetPage;
-import io.opensharing.exception.AssetNotFoundException;
 import io.opensharing.catalog.AssetType;
-import io.opensharing.exception.CatalogAuthenticationException;
-import io.opensharing.exception.CatalogException;
 import io.opensharing.catalog.CloudProvider;
 import io.opensharing.catalog.CredentialRequest;
+import io.opensharing.catalog.DataSourceFormat;
+import io.opensharing.catalog.ResolveOptions;
 import io.opensharing.catalog.ResolvedAsset;
 import io.opensharing.catalog.StorageCredentials;
 import io.opensharing.catalog.StorageOperation;
 import io.opensharing.catalog.TableProperties;
-import io.opensharing.catalog.DataSourceFormat;
+import io.opensharing.exception.AssetAccessDeniedException;
+import io.opensharing.exception.AssetNotFoundException;
+import io.opensharing.exception.CatalogAuthenticationException;
+import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.UnsupportedAssetTypeException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class LocalCatalogConnectorTest {
 
@@ -77,6 +81,126 @@ class LocalCatalogConnectorTest {
   }
 
   @Test
+  void resolvesIcebergTableWithItsMetadata(@TempDir Path tables) throws IOException {
+    // Write an Iceberg table's metadata file, and a catalog that points at it.
+    Path metadataFile = tables.resolve("trips/metadata/00001.metadata.json");
+    Files.createDirectories(metadataFile.getParent());
+    Files.writeString(metadataFile, "{\"format-version\": 2}");
+    String root = tables.resolve("trips").toUri().toString();
+    String metadataLocation = metadataFile.toUri().toString();
+    LocalCatalogConnector connector =
+        connector(
+            """
+            assets:
+              - identifier: main.lake.trips
+                attributes:
+                  subtype: EXTERNAL
+                storageLocation: %s
+                format: iceberg
+                metadataLocation: %s
+            """
+                .formatted(root, metadataLocation));
+    Asset trips = new Asset(AssetType.TABLE, "main.lake.trips");
+
+    // Resolve the table with the default options.
+    ResolvedAsset resolved =
+        connector.resolveAsset(trips, ResolveOptions.DEFAULT, AuthContext.of(ALICE));
+    // The resolved location is the catalog location.
+    assertEquals(root, resolved.location().storageLocation());
+    // It reports the Iceberg format, the metadata location and the file's contents.
+    TableProperties table = (TableProperties) resolved.additionalProperties();
+    assertEquals(DataSourceFormat.ICEBERG, table.dataSourceFormat());
+    assertEquals(metadataLocation, table.metadataLocation());
+    assertEquals("{\"format-version\": 2}", table.metadata());
+    assertEquals(Map.of("subtype", "EXTERNAL"), table.attributes());
+    // Credentials come only when asked for.
+    assertTrue(table.readCredentials().isEmpty());
+
+    // Resolve it again, asking for read credentials.
+    TableProperties withCredentials =
+        (TableProperties)
+            connector
+                .resolveAsset(trips, ResolveOptions.WITH_READ_CREDENTIALS, AuthContext.of(ALICE))
+                .additionalProperties();
+    // They cover the table's location, alongside the same metadata.
+    assertEquals(1, withCredentials.readCredentials().size());
+    assertEquals(root, withCredentials.readCredentials().get(0).prefix());
+    assertEquals(table.metadata(), withCredentials.metadata());
+  }
+
+  @Test
+  void readsIcebergMetadataAtABarePathThatIsNotALegalUri(@TempDir Path tables)
+      throws IOException {
+    // Write a table's metadata under a directory whose name has spaces.
+    Path metadataFile = tables.resolve("table with spaces/metadata/v1.json");
+    Files.createDirectories(metadataFile.getParent());
+    Files.writeString(metadataFile, "{\"format-version\": 2}");
+    // Point the catalog at it by its absolute bare path, not a file: URI.
+    LocalCatalogConnector connector =
+        connector(
+            """
+            assets:
+              - identifier: main.lake.trips
+                storageLocation: %s
+                format: iceberg
+                metadataLocation: %s
+            """
+                .formatted(tables.resolve("table with spaces").toUri(), metadataFile));
+
+    // Resolve the table.
+    TableProperties table =
+        (TableProperties)
+            connector
+                .resolveAsset(
+                    new Asset(AssetType.TABLE, "main.lake.trips"),
+                    ResolveOptions.DEFAULT,
+                    AuthContext.of(ALICE))
+                .additionalProperties();
+    // It returns the file's metadata, under the location as the catalog has it.
+    assertEquals("{\"format-version\": 2}", table.metadata());
+    assertEquals(metadataFile.toString(), table.metadataLocation());
+  }
+
+  @Test
+  void failsToResolveAnIcebergTableWhoseMetadataIsMissing(@TempDir Path tables) {
+    // A catalog that points an Iceberg table at a metadata file that doesn't exist.
+    LocalCatalogConnector connector =
+        connector(
+            """
+            assets:
+              - identifier: main.lake.trips
+                storageLocation: %s
+                format: iceberg
+                metadataLocation: %s
+            """
+                .formatted(tables.toUri(), tables.resolve("metadata/00001.metadata.json").toUri()));
+
+    // Resolving the table fails as a catalog error.
+    assertThrows(
+        CatalogException.class,
+        () ->
+            connector.resolveAsset(
+                new Asset(AssetType.TABLE, "main.lake.trips"),
+                ResolveOptions.DEFAULT,
+                AuthContext.of(ALICE)));
+  }
+
+  @Test
+  void rejectsUnknownTableFormat() {
+    // A catalog with a table in a format OpenSharing doesn't know.
+    String yaml =
+        """
+        assets:
+          - identifier: main.sales.orders
+            storageLocation: s3://test/orders/
+            format: hudi
+        """;
+
+    // Loading the catalog fails.
+    assertThrows(RuntimeException.class, () -> connector(yaml));
+  }
+
+  @Test
   void treatsAssetsWithoutAnExplicitTypeAsTables() {
     ResolvedAsset asset = resolve("main.finance.ledger", ALICE);
 
@@ -89,7 +213,10 @@ class LocalCatalogConnectorTest {
   void resolvesAVolumeWithoutTableProperties() {
     ResolvedAsset volume =
         sample()
-            .resolveAsset(new Asset(AssetType.VOLUME, "main.sales.landing"), AuthContext.of(ALICE));
+            .resolveAsset(
+                new Asset(AssetType.VOLUME, "main.sales.landing"),
+                ResolveOptions.DEFAULT,
+                AuthContext.of(ALICE));
 
     assertEquals(AssetType.VOLUME, volume.type());
     assertEquals("s3://test/main.sales.landing/", volume.location().storageLocation());
@@ -99,7 +226,9 @@ class LocalCatalogConnectorTest {
         () ->
             sample()
                 .resolveAsset(
-                    new Asset(AssetType.TABLE, "main.sales.landing"), AuthContext.of(ALICE)),
+                    new Asset(AssetType.TABLE, "main.sales.landing"),
+                    ResolveOptions.DEFAULT,
+                    AuthContext.of(ALICE)),
         "a volume is not found as a table");
   }
 
@@ -134,7 +263,7 @@ class LocalCatalogConnectorTest {
 
     assertThrows(
         AssetNotFoundException.class,
-        () -> connector.resolveAsset(lookup, AuthContext.of(ALICE)));
+        () -> connector.resolveAsset(lookup, ResolveOptions.DEFAULT, AuthContext.of(ALICE)));
   }
 
   /**
@@ -151,7 +280,7 @@ class LocalCatalogConnectorTest {
     Asset lookup = new Asset(AssetType.TABLE, "main.finance.ledger");
     assertThrows(
         AssetAccessDeniedException.class,
-        () -> connector.resolveAsset(lookup, AuthContext.of(BOB)));
+        () -> connector.resolveAsset(lookup, ResolveOptions.DEFAULT, AuthContext.of(BOB)));
   }
 
   @Test
@@ -161,7 +290,7 @@ class LocalCatalogConnectorTest {
     UserContext impostor = UserContext.fromUserIdAndName("catalog-mallory-id", "alice");
     assertThrows(
         AssetAccessDeniedException.class,
-        () -> connector.resolveAsset(lookup, AuthContext.of(impostor)));
+        () -> connector.resolveAsset(lookup, ResolveOptions.DEFAULT, AuthContext.of(impostor)));
   }
 
   @Test
@@ -216,7 +345,9 @@ class LocalCatalogConnectorTest {
   }
 
   private static ResolvedAsset resolve(String identifier, UserContext user) {
-    return sample().resolveAsset(new Asset(AssetType.TABLE, identifier), AuthContext.of(user));
+    return sample()
+        .resolveAsset(
+            new Asset(AssetType.TABLE, identifier), ResolveOptions.DEFAULT, AuthContext.of(user));
   }
 
   @Test
@@ -446,7 +577,6 @@ class LocalCatalogConnectorTest {
     assertEquals(
         List.of(), sample().listChildren(finance, 100, null, AuthContext.of(BOB)).assets());
   }
-
 
   @Test
   void refusesToListWhatIsNotAContainer() {

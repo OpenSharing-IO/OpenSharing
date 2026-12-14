@@ -13,9 +13,13 @@ import io.opensharing.catalog.AssetType;
 import io.opensharing.catalog.CatalogConnector;
 import io.opensharing.catalog.CredentialRequest;
 import io.opensharing.catalog.DataSourceFormat;
+import io.opensharing.catalog.ResolveOptions;
 import io.opensharing.catalog.ResolvedAsset;
+import io.opensharing.catalog.StorageCredentials;
 import io.opensharing.catalog.StorageOperation;
 import io.opensharing.catalog.TableProperties;
+import io.opensharing.exception.AssetAccessDeniedException;
+import io.opensharing.exception.AssetNotFoundException;
 import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.ChangeDataNotRecordedException;
 import io.opensharing.http.ApiException;
@@ -162,18 +166,94 @@ public class ProtocolTables {
       throw ApiException.invalidParameter(
           "table '" + schemaAlias + "." + tableAlias + "' does not support directory access");
     }
-    String location =
-        credentialLocation(catalogTable, request == null ? null : request.location());
-    CredentialRequest credentials =
-        new CredentialRequest(
-            AssetType.TABLE,
-            catalogTable.fullName(),
-            catalogTable.catalogAssetId(),
-            location,
-            StorageOperation.READ,
-            null);
+    String location = credentialLocation(catalogTable, request == null ? null : request.location());
     return new TemporaryTableCredentialsResponse(
-        TemporaryCredentials.mint(catalog, credentials, owner(share)));
+        TemporaryCredentials.from(readCredentialCovering(share, catalogTable, location)));
+  }
+
+  /**
+   * The catalog table one table of the share resolves to, by its schema and table aliases, with
+   * what {@code options} asks the catalog for.
+   */
+  public ResolvedAsset resolveTable(
+      ShareEntity share, String schemaAlias, String tableAlias, ResolveOptions options) {
+    return findTable(share, schemaAlias, tableAlias, options).catalogTable();
+  }
+
+  /** Read credentials covering the requested location of the catalog table. */
+  private StorageCredentials readCredentialCovering(
+      ShareEntity share, ResolvedAsset catalogTable, String location) {
+    return requestReadCredentials(
+            share, catalogTable.fullName(), catalogTable.catalogAssetId(), location)
+        .stream()
+        .filter(candidate -> StorageLocations.covers(candidate.prefix(), location))
+        .findFirst()
+        .orElseThrow(
+            () ->
+                new CatalogException(
+                    "catalog returned no read credentials covering '"
+                        + location
+                        + "' for table '"
+                        + catalogTable.fullName()
+                        + "'"));
+  }
+
+  /**
+   * All read credentials the catalog vends for the table's current location, identified by the
+   * share's recorded name and catalog asset id, without resolving it. If no credential is for the
+   * recorded location, as {@link StorageLocations#rootCredential} decides, warn about a possible
+   * move. Dropped, replaced, and inaccessible tables are
+   * reported as missing by alias. An empty catalog response is a catalog error.
+   */
+  public List<StorageCredentials> readCredentialsForSharedTable(
+      ShareEntity share, SharedDataObjectEntity sharedTable) {
+    try {
+      List<StorageCredentials> credentials =
+          requestReadCredentials(
+              share, sharedTable.getFullName(), sharedTable.getSourceAssetId(), null);
+      if (credentials.isEmpty()) {
+        throw new CatalogException(
+            "catalog returned no read credentials for table '" + sharedTable.getFullName() + "'");
+      }
+      String recordedLocation = sharedTable.getStorageLocation();
+      if (recordedLocation != null
+          && !recordedLocation.isBlank()
+          && StorageLocations.rootCredential(
+                  credentials.stream().map(StorageCredentials::prefix).toList(),
+                  recordedLocation,
+                  true)
+              < 0) {
+        log.warn(
+            "Table '{}' in share '{}' seems to have moved: recorded location '{}', credential"
+                + " prefixes {}",
+            sharedTable.getFullName(),
+            share.getName(),
+            recordedLocation,
+            credentials.stream().map(StorageCredentials::prefix).toList());
+      }
+      return credentials;
+    } catch (AssetNotFoundException | AssetAccessDeniedException refused) {
+      log.warn(
+          "Hiding table '{}' in share '{}': the catalog refused credentials for table '{}'",
+          sharedTable.getSharedAs(),
+          share.getName(),
+          sharedTable.getFullName());
+      throw ApiException.notFound(
+          "table '"
+              + sharedTable.getSharedAs()
+              + "' does not exist in share '"
+              + share.getName()
+              + "'");
+    }
+  }
+
+  /** Requests all catalog read credentials for the requested location, or the asset's if null. */
+  private List<StorageCredentials> requestReadCredentials(
+      ShareEntity share, String fullName, String catalogAssetId, String location) {
+    CredentialRequest request =
+        new CredentialRequest(
+            AssetType.TABLE, fullName, catalogAssetId, location, StorageOperation.READ, null);
+    return catalog.getStorageCredentials(request, owner(share));
   }
 
   /**
@@ -360,11 +440,17 @@ public class ProtocolTables {
 
   /** The shared table under {@code schemaAlias} and {@code tableAlias}. */
   private SharedTable findTable(ShareEntity share, String schemaAlias, String tableAlias) {
+    return findTable(share, schemaAlias, tableAlias, ResolveOptions.DEFAULT);
+  }
+
+  private SharedTable findTable(
+      ShareEntity share, String schemaAlias, String tableAlias, ResolveOptions options) {
     Optional<SharedDataObjectEntity> sharedTable =
         sharedObjects.findByAlias(share, AssetType.TABLE, schemaAlias, tableAlias);
     if (sharedTable.isPresent()) {
       Optional<ResolvedAsset> catalogTable =
-          SharedAssetResolver.resolveForRecipient(catalog, serverId, share, sharedTable.get());
+          SharedAssetResolver.resolveForRecipient(
+              catalog, serverId, share, sharedTable.get(), options);
       if (catalogTable.isPresent()) {
         return new SharedTable(
             schemaAlias, tableAlias, sharedTable.get().getSourceAssetId(), catalogTable.get());
@@ -442,7 +528,10 @@ public class ProtocolTables {
               sharedObject.getAuxiliaryLocations().isEmpty()
                   ? null
                   : sharedObject.getAuxiliaryLocations(),
-              TableAccessModes.forFormat(sharedObject.getSourceFormat())));
+              TableAccessModes.forFormat(sharedObject.getSourceFormat()),
+              sharedObject.getSourceFormat() == null
+                  ? null
+                  : List.of(sharedObject.getSourceFormat().wireName())));
     }
     tables.sort(Comparator.comparing(TableResponse::schema).thenComparing(TableResponse::name));
     return tables;
