@@ -27,6 +27,13 @@ Only one of `awsTempCredentials`, `azureUserDelegationSas`, `gcpOauthToken`, or 
 
 A client that does not read `s3Endpoint` sends the credentials to AWS instead of the S3-compatible store.
 
+### Scoping AWS credentials to an S3 Access Point
+
+A server that mints AWS credentials with a session policy names the storage location by ARN. When the location is an [S3 Access Point alias](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-points-alias.html), a policy cannot name the alias, so a bucket ARN such as `arn:aws:s3:::<alias>/<prefix>/*` grants nothing. Name the access point's ARN instead:
+
+- `s3:GetObject` on `arn:aws:s3:<region>:<account>:accesspoint/<name>/object/<prefix>/*`
+- `s3:ListBucket` on `arn:aws:s3:<region>:<account>:accesspoint/<name>`, with the condition `StringLike` `s3:prefix` `<prefix>/*`
+
 ## AzureUserDelegationSAS
 
 | Name | Type | Description | Notes |
