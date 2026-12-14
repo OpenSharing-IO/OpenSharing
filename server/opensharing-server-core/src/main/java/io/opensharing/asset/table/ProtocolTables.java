@@ -111,7 +111,7 @@ public class ProtocolTables {
         share.getName(),
         share.getId().toString(),
         table.tableId(),
-        format == null ? null : format.wireName());
+        format == null ? null : List.of(format.wireName()));
   }
 
   /**
