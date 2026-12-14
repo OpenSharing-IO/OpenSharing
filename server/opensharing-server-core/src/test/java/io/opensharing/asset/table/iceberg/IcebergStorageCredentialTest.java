@@ -101,6 +101,65 @@ class IcebergStorageCredentialTest {
         .forEach((key, value) -> assertEquals(value, config.get(key), key));
   }
 
+  @Test
+  void legacyConfigHasTheMostSpecificS3CredentialWhenEveryOtherReplacesIt() {
+    // An AWS session credential, and an R2 session credential, which also sets R2's endpoint.
+    IcebergStorageCredential aws = s3("s3://bucket/table/", "aws-key");
+    IcebergStorageCredential r2 = r2("r2-key", "r2-token");
+
+    // R2's credential sets every property of the AWS one, so config has the AWS one, whole, and
+    // none of R2's own properties, such as its endpoint.
+    assertEquals(aws.config(), IcebergStorageCredential.legacyConfig(List.of(aws, r2), "path"));
+    // With R2's first, the AWS credential sets no endpoint, so config has neither.
+    assertEquals(Map.of(), IcebergStorageCredential.legacyConfig(List.of(r2, aws), "path"));
+  }
+
+  @Test
+  void legacyConfigHasNoS3CredentialThatAnotherDoesNotReplace() {
+    // An AWS session credential and R2 static keys: each sets a property the other doesn't.
+    IcebergStorageCredential aws = s3("s3://bucket/table/", "aws-key");
+    IcebergStorageCredential r2 = r2("r2-key", null);
+
+    // A client applies config under each credential, so R2's endpoint would reach the AWS
+    // credential's client, or the session token R2's. Nor does config have part of a credential,
+    // such as session keys without their token, so it has neither.
+    for (List<IcebergStorageCredential> credentials : List.of(List.of(aws, r2), List.of(r2, aws))) {
+      assertEquals(Map.of(), IcebergStorageCredential.legacyConfig(credentials, "path"));
+    }
+  }
+
+  @Test
+  void legacyConfigCountsEveryCredentialWithS3PropertiesWhateverItsPrefix() {
+    // AWS session credentials for a local table, and static AWS keys for its files in S3.
+    IcebergStorageCredential local = s3("file:///data/table/", "local-key");
+    IcebergStorageCredential files =
+        IcebergStorageCredential.from(
+            new StorageCredentials(
+                "s3://bucket/files/",
+                CloudProvider.AWS,
+                Map.of(
+                    StorageCredentials.ACCESS_KEY_ID, "static-key",
+                    StorageCredentials.SECRET_ACCESS_KEY, "static-secret"),
+                EXPIRATION));
+
+    // The S3 client would otherwise send the static keys with the local session's token.
+    assertEquals(Map.of(), IcebergStorageCredential.legacyConfig(List.of(local, files), "path"));
+  }
+
+  @Test
+  void legacyConfigHasTheS3PropertiesOfASingleS3Credential() {
+    // One S3 credential next to an Azure one.
+    IcebergStorageCredential aws = s3("s3://bucket/table/", "table-key");
+    IcebergStorageCredential adls =
+        azure("abfss://data@aux.dfs.core.windows.net/files/", "aux-sas");
+
+    Map<String, String> config = IcebergStorageCredential.legacyConfig(List.of(aws, adls), "path");
+
+    // Both credentials' properties are there: only the S3 client reads the S3 ones.
+    aws.config().forEach((key, value) -> assertEquals(value, config.get(key), key));
+    adls.config().forEach((key, value) -> assertEquals(value, config.get(key), key));
+  }
+
   private static IcebergStorageCredential azure(String prefix, String sasToken) {
     return IcebergStorageCredential.from(
         new StorageCredentials(
@@ -108,6 +167,19 @@ class IcebergStorageCredentialTest {
             CloudProvider.AZURE,
             Map.of(StorageCredentials.SAS_TOKEN, sasToken),
             EXPIRATION));
+  }
+
+  /** R2 keys for {@code r2://files@acct.r2.cloudflarestorage.com/x/}, a session's if a token. */
+  private static IcebergStorageCredential r2(String accessKeyId, String sessionToken) {
+    Map<String, String> keys = new LinkedHashMap<>();
+    keys.put(StorageCredentials.ACCESS_KEY_ID, accessKeyId);
+    keys.put(StorageCredentials.SECRET_ACCESS_KEY, accessKeyId + "-secret");
+    if (sessionToken != null) {
+      keys.put(StorageCredentials.SESSION_TOKEN, sessionToken);
+    }
+    return IcebergStorageCredential.from(
+        new StorageCredentials(
+            "r2://files@acct.r2.cloudflarestorage.com/x/", CloudProvider.R2, keys, EXPIRATION));
   }
 
   private static IcebergStorageCredential s3(String prefix, String accessKeyId) {
