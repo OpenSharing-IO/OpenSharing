@@ -48,17 +48,22 @@ public final class Pagination {
     return new ListResponse<>(List.of(), slice.fetch(offset, 1).isEmpty() ? null : encode(offset));
   }
 
+  /** {@link #page} over {@code items}, which are already in the list's order. */
+  public static <T> ListResponse<T> page(Integer maxResults, String pageToken, List<T> items) {
+    return page(maxResults, pageToken, slice(items), Function.identity());
+  }
+
   /** {@link #protocolPage} over {@code items}, which are already in the list's order. */
   public static <T> ListResponse<T> protocolPage(
       Integer maxResults, String pageToken, List<T> items) {
-    return protocolPage(
-        maxResults,
-        pageToken,
-        (offset, limit) -> {
-          int fromIndex = Math.min(offset, items.size());
-          return items.subList(fromIndex, fromIndex + Math.min(limit, items.size() - fromIndex));
-        },
-        Function.identity());
+    return protocolPage(maxResults, pageToken, slice(items), Function.identity());
+  }
+
+  private static <T> Slice<T> slice(List<T> items) {
+    return (offset, limit) -> {
+      int fromIndex = Math.min(offset, items.size());
+      return items.subList(fromIndex, fromIndex + Math.min(limit, items.size() - fromIndex));
+    };
   }
 
   private static int pageSize(Integer maxResults) {

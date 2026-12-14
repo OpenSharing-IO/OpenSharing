@@ -16,14 +16,11 @@ import io.opensharing.catalog.TableProperties;
 import io.opensharing.exception.CatalogException;
 import io.opensharing.http.ApiException;
 import io.opensharing.http.ApiJson;
-import io.opensharing.http.ListResponse;
-import io.opensharing.http.Pagination;
 import io.opensharing.recipient.RecipientPrincipal;
 import io.opensharing.share.ShareEntity;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Function;
 
 /**
  * The Iceberg tables a recipient reads through the Iceberg REST catalog of a share it holds
@@ -65,24 +62,6 @@ public class ProtocolIcebergTables {
         .filter(ProtocolIcebergTables::isIcebergTable)
         .map(SharedDataObjectEntity::getSharedAsName)
         .toList();
-  }
-
-  /** One page of the share's Iceberg table aliases under {@code schemaAlias}. */
-  public ListResponse<String> listTables(
-      RecipientPrincipal recipient,
-      String shareName,
-      String schemaAlias,
-      Integer pageSize,
-      String pageToken) {
-    List<String> tables = listAllTables(recipient, shareName, schemaAlias);
-    return Pagination.page(
-        pageSize,
-        pageToken,
-        (offset, limit) -> {
-          int from = Math.min(offset, tables.size());
-          return tables.subList(from, from + Math.min(limit, tables.size() - from));
-        },
-        Function.identity());
   }
 
   /**

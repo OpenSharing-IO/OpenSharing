@@ -9,6 +9,7 @@ import com.linecorp.armeria.server.ServiceRequestContext;
 import io.netty.util.AttributeKey;
 import io.opensharing.asset.SharedDataObjectEntity;
 import io.opensharing.asset.SharedDataObjectStore;
+import io.opensharing.asset.schema.ProtocolSchemas;
 import io.opensharing.asset.share.ProtocolShares;
 import io.opensharing.asset.table.iceberg.ProtocolIcebergTables;
 import io.opensharing.catalog.AssetType;
@@ -93,6 +94,51 @@ class IcebergListTablesReadTest {
     // A concurrent share edit cannot affect a second read because there is none.
     assertEquals(1, reads.get());
     // Authorization is also checked only once.
+    assertEquals(1, grants.get());
+  }
+
+  @Test
+  void noPageTokenReadsTheSharesSchemasOnceEvenAboveThePageLimit() {
+    // A share with more schemas than the internal page limit.
+    List<String> aliases = new ArrayList<>();
+    for (int i = 0; i < 501; i++) {
+      aliases.add(String.format("schema%03d", i));
+    }
+    // Count the reads of the share's schemas and the grant checks.
+    AtomicInteger reads = new AtomicInteger();
+    AtomicInteger grants = new AtomicInteger();
+    SharedDataObjectStore objects =
+        new SharedDataObjectStore(null) {
+          @Override
+          public List<String> listSchemas(ShareEntity share, int offset, int limit) {
+            reads.incrementAndGet();
+            int from = Math.min(offset, aliases.size());
+            return aliases.subList(from, from + Math.min(limit, aliases.size() - from));
+          }
+        };
+    ProtocolShares shares =
+        new ProtocolShares(null, null) {
+          @Override
+          public ShareEntity requireGranted(RecipientPrincipal recipient, String shareName) {
+            grants.incrementAndGet();
+            return new ShareEntity();
+          }
+        };
+    IcebergRestCatalogService service =
+        new IcebergRestCatalogService(shares, new ProtocolSchemas(shares, objects), null);
+    ServiceRequestContext ctx = ServiceRequestContext.of(HttpRequest.of(HttpMethod.GET, "/"));
+    ctx.setAttr(
+        AttributeKey.valueOf(RecipientTokenDecorator.class, "recipient"),
+        new RecipientPrincipal(UUID.randomUUID()));
+
+    // A missing page token requests all namespaces regardless of page size.
+    NamespacesResponse response = service.listNamespaces(ctx, "share", null, 1, null);
+
+    // All of them come back, from one read and one grant check, with no continuation.
+    assertEquals(501, response.namespaces().size());
+    assertEquals(List.of("schema500"), response.namespaces().get(500));
+    assertNull(response.nextPageToken());
+    assertEquals(1, reads.get());
     assertEquals(1, grants.get());
   }
 }
