@@ -214,6 +214,10 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
     if (region != null && !region.isBlank()) {
       config.put(CLIENT_REGION, region);
     }
+    if (minted.endpoint() != null) {
+      config.put(S3_ENDPOINT, minted.endpoint());
+      config.put(S3_PATH_STYLE_ACCESS, String.valueOf(minted.pathStyleAccess()));
+    }
   }
 
   /**
