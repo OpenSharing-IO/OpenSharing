@@ -49,14 +49,12 @@ final class S3UrlSigner implements UrlSigner {
       if (region != null && !region.isBlank()) {
         builder.region(Region.of(region));
       }
-      String endpoint = credentials.credentials().get(StorageCredentials.ENDPOINT);
-      if (endpoint != null && !endpoint.isBlank()) {
-        String pathStyle = credentials.credentials().get(StorageCredentials.PATH_STYLE_ACCESS);
+      if (credentials.endpoint() != null) {
         builder
-            .endpointOverride(URI.create(endpoint))
+            .endpointOverride(URI.create(credentials.endpoint()))
             .serviceConfiguration(
                 S3Configuration.builder()
-                    .pathStyleAccessEnabled(Boolean.parseBoolean(pathStyle))
+                    .pathStyleAccessEnabled(credentials.pathStyleAccess())
                     .build());
       }
     }

@@ -62,7 +62,7 @@ public record TemporaryCredentials(
                   minted.require(StorageCredentials.ACCESS_KEY_ID),
                   minted.require(StorageCredentials.SECRET_ACCESS_KEY),
                   minted.require(StorageCredentials.SESSION_TOKEN),
-                  minted.credentials().get(StorageCredentials.ENDPOINT),
+                  minted.endpoint(),
                   minted.credentials().get(StorageCredentials.REGION),
                   pathStyleAccess(minted)),
               null,
@@ -101,11 +101,11 @@ public record TemporaryCredentials(
 
   /** Required with an S3-compatible endpoint, which also needs a region; absent otherwise. */
   private static Boolean pathStyleAccess(StorageCredentials minted) {
-    if (minted.credentials().get(StorageCredentials.ENDPOINT) == null) {
+    if (minted.endpoint() == null) {
       return null;
     }
     minted.require(StorageCredentials.REGION);
-    return Boolean.valueOf(minted.require(StorageCredentials.PATH_STYLE_ACCESS));
+    return minted.pathStyleAccess();
   }
 
   /**

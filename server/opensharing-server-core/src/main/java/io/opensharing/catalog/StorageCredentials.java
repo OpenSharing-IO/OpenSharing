@@ -49,6 +49,26 @@ public record StorageCredentials(
     return value;
   }
 
+  /** The S3-compatible store's endpoint; null for AWS S3, which a blank value also means. */
+  public String endpoint() {
+    String endpoint = credentials.get(ENDPOINT);
+    return endpoint == null || endpoint.isBlank() ? null : endpoint;
+  }
+
+  /** Whether the store at {@link #endpoint()} takes the bucket in the path; required with one. */
+  public boolean pathStyleAccess() {
+    String value = require(PATH_STYLE_ACCESS);
+    if (!value.equals("true") && !value.equals("false")) {
+      throw new CatalogException(
+          "catalog returned "
+              + provider
+              + " credentials whose '"
+              + PATH_STYLE_ACCESS
+              + "' is neither true nor false");
+    }
+    return value.equals("true");
+  }
+
   /** Lists credential keys only; the values are live cloud secrets and must never be logged. */
   @Override
   public String toString() {

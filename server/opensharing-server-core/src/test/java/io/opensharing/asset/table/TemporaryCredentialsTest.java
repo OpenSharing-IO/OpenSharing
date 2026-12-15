@@ -66,7 +66,10 @@ class TemporaryCredentialsTest {
     for (Map<String, String> settings :
         List.of(
             Map.of(StorageCredentials.REGION, "eu-central-1"),
-            Map.of(StorageCredentials.PATH_STYLE_ACCESS, "true"))) {
+            Map.of(StorageCredentials.PATH_STYLE_ACCESS, "true"),
+            Map.of(
+                StorageCredentials.REGION, "eu-central-1",
+                StorageCredentials.PATH_STYLE_ACCESS, "yes"))) {
       Map<String, String> values =
           new HashMap<>(
               Map.of(

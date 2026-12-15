@@ -89,14 +89,10 @@ final class HadoopStorageConfiguration {
     if (region != null && !region.isBlank()) {
       configuration.set("fs.s3a.endpoint.region", region);
     }
-    String endpoint = credentials.credentials().get(StorageCredentials.ENDPOINT);
-    if (endpoint != null && !endpoint.isBlank()) {
-      configuration.set("fs.s3a.endpoint", endpoint);
+    if (credentials.endpoint() != null) {
+      configuration.set("fs.s3a.endpoint", credentials.endpoint());
       configuration.set(
-          "fs.s3a.path.style.access",
-          String.valueOf(
-              Boolean.parseBoolean(
-                  credentials.credentials().get(StorageCredentials.PATH_STYLE_ACCESS))));
+          "fs.s3a.path.style.access", String.valueOf(credentials.pathStyleAccess()));
     }
   }
 
