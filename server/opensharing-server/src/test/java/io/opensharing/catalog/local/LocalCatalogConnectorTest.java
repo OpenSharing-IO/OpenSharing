@@ -487,8 +487,11 @@ class LocalCatalogConnectorTest {
     for (Map.Entry<String, String> location :
         Map.of(
                 "s3://bucket/vol*", "wildcards",
-                "s3://bucket/", "no directory",
-                "s3://bucket", "no directory")
+                "s3://bucket/vol?", "wildcards",
+                "s3://bucket/a?b/c", "wildcards",
+                "s3://bucket/", "no bucket and directory",
+                "s3://bucket", "no bucket and directory",
+                "s3:///vol", "no bucket and directory")
             .entrySet()) {
       LocalCatalogConnector connector =
           connector(
@@ -518,6 +521,21 @@ class LocalCatalogConnectorTest {
                       AuthContext.of(ALICE)));
       assertTrue(refused.getMessage().contains(location.getValue()), refused.getMessage());
     }
+  }
+
+  @Test
+  void scopesStsCredentialsToTheLiteralKey() {
+    for (Map.Entry<String, String> location :
+        Map.of(
+                "s3://bucket/vol1/", "vol1",
+                "s3://bucket/reports#2024/q1", "reports#2024/q1",
+                "s3://bucket/a%2Fb", "a%2Fb",
+                "s3://my_bucket/vol1", "vol1")
+            .entrySet()) {
+      String[] bucketAndDirectory = LocalCatalogConnector.bucketAndDirectory(location.getKey());
+      assertEquals(location.getValue(), bucketAndDirectory[1], location.getKey());
+    }
+    assertEquals("my_bucket", LocalCatalogConnector.bucketAndDirectory("s3://my_bucket/v")[0]);
   }
 
   @Test

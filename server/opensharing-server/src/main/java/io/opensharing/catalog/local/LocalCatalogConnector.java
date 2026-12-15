@@ -5,13 +5,14 @@ import com.azure.storage.common.sas.SasProtocol;
 import com.azure.storage.file.datalake.DataLakeFileSystemClientBuilder;
 import com.azure.storage.file.datalake.sas.DataLakeServiceSasSignatureValues;
 import com.azure.storage.file.datalake.sas.PathSasPermission;
-import com.google.auth.oauth2.AccessToken;
-import com.google.auth.oauth2.CredentialAccessBoundary;
-import com.google.auth.oauth2.DownscopedCredentials;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.CredentialAccessBoundary;
+import com.google.auth.oauth2.DownscopedCredentials;
 import com.google.auth.oauth2.GoogleCredentials;
+import io.opensharing.asset.table.StorageLocations;
 import io.opensharing.auth.AuthContext;
 import io.opensharing.auth.Privilege;
 import io.opensharing.auth.UserContext;
@@ -375,9 +376,9 @@ public final class LocalCatalogConnector implements CatalogConnector {
       throw new CatalogException(
           "local catalog credentials.mode is STS but '" + location + "' is not an S3 location");
     }
-    URI uri = URI.create(location);
-    String bucket = uri.getHost();
-    String path = directory(uri, location);
+    String[] bucketAndDirectory = bucketAndDirectory(location);
+    String bucket = bucketAndDirectory[0];
+    String path = bucketAndDirectory[1];
     if (path.contains("*") || path.contains("?")) {
       throw new CatalogException(
           "cannot scope STS credentials to '" + location + "': IAM reads '*' and '?' as wildcards");
@@ -527,6 +528,27 @@ public final class LocalCatalogConnector implements CatalogConnector {
         CloudProvider.GCP,
         Map.of(StorageCredentials.OAUTH_TOKEN, token.getTokenValue()),
         tokenExpiry != null && tokenExpiry.isBefore(expiration) ? tokenExpiry : expiration);
+  }
+
+  /**
+   * The bucket and key of an S3 location without trailing slashes, split literally as the signers
+   * do: {@code ?}, {@code #} and {@code %} belong to the key.
+   */
+  static String[] bucketAndDirectory(String location) {
+    String[] bucketAndKey = null;
+    try {
+      bucketAndKey = StorageLocations.bucketAndKey(location);
+    } catch (IllegalStateException e) {
+      // No bucket or no key; refused below.
+    }
+    String directory = bucketAndKey == null ? "" : bucketAndKey[1].replaceAll("/+$", "");
+    if (directory.isEmpty()) {
+      throw new CatalogException(
+          "storage location '"
+              + location
+              + "' has no bucket and directory to scope credentials to");
+    }
+    return new String[] {bucketAndKey[0], directory};
   }
 
   /** The location's path without its leading and trailing slashes. */
