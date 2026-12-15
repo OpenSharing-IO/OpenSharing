@@ -20,15 +20,12 @@ import io.opensharing.asset.table.iceberg.IcebergTable;
 import io.opensharing.asset.table.iceberg.ProtocolIcebergTables;
 import io.opensharing.http.ApiException;
 import io.opensharing.http.ListResponse;
+import io.opensharing.http.Pagination;
 import io.opensharing.protocol.RecipientTokenDecorator;
 import io.opensharing.recipient.RecipientPrincipal;
 import io.opensharing.share.ShareEntity;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -94,16 +91,13 @@ public final class IcebergRestCatalogService {
       throw IcebergException.forbidden(
           "the warehouse is not a share the recipient holds SELECT on");
     }
-    // Clients put the prefix in request paths as is, so a share name with a reserved URI character
-    // such as # is percent-encoded. Share names have no / or space to escape differently.
-    String prefix = "shares/" + URLEncoder.encode(share.getName(), StandardCharsets.UTF_8);
-    return new ConfigResponse(Map.of(), Map.of("prefix", prefix), ENDPOINTS);
+    return new ConfigResponse(Map.of(), Map.of("prefix", prefix(share.getName())), ENDPOINTS);
   }
 
   /**
-   * {@code GET /v1/shares/{share}/namespaces}: the share's schemas, all of them without a pageToken
-   * and else one page. A share's namespaces are one level deep, so a {@code parent} that is one of
-   * them has no namespaces under it, and any other parent does not exist.
+   * {@code GET /v1/shares/{share}/namespaces}: the share's schemas, read once, all of them without
+   * a pageToken and else one page. A share's namespaces are one level deep, so a {@code parent}
+   * that is one of them has no namespaces under it, and any other parent does not exist.
    */
   @Get("/v1/shares/{share}/namespaces")
   public NamespacesResponse listNamespaces(
@@ -124,21 +118,16 @@ public final class IcebergRestCatalogService {
                   ObjectNames.normalize(parent)));
       return new NamespacesResponse(List.of(), null);
     }
-    ListResponse<SchemaResponse> page =
-        listPage(
+    ListResponse<String> page =
+        page(
+            asNoSuchNamespace(
+                () ->
+                    schemas.listAll(
+                        RecipientTokenDecorator.recipient(ctx), ObjectNames.normalize(share))),
             pageSize,
-            pageToken,
-            (size, token) ->
-                asNoSuchNamespace(
-                    () ->
-                        schemas.list(
-                            RecipientTokenDecorator.recipient(ctx),
-                            ObjectNames.normalize(share),
-                            size,
-                            token)));
+            pageToken);
     return new NamespacesResponse(
-        page.items().stream().map(schema -> List.of(schema.name())).toList(),
-        page.nextPageToken());
+        page.items().stream().map(List::of).toList(), page.nextPageToken());
   }
 
   /** {@code GET /v1/shares/{share}/namespaces/{namespace}}: a schema of the share. */
@@ -169,21 +158,15 @@ public final class IcebergRestCatalogService {
     requirePageSize(pageSize);
     String schemaAlias = ObjectNames.normalize(namespace);
     ListResponse<String> page =
-        asNoSuchNamespace(
-            () ->
-                pageToken == null
-                    ? new ListResponse<>(
-                        catalog.listAllTables(
-                            RecipientTokenDecorator.recipient(ctx),
-                            ObjectNames.normalize(share),
-                            schemaAlias),
-                        null)
-                    : catalog.listTables(
+        page(
+            asNoSuchNamespace(
+                () ->
+                    catalog.listAllTables(
                         RecipientTokenDecorator.recipient(ctx),
                         ObjectNames.normalize(share),
-                        schemaAlias,
-                        pageSize,
-                        pageToken));
+                        schemaAlias)),
+            pageSize,
+            pageToken);
     return new TablesResponse(
         page.items().stream()
             .map(table -> new TablesResponse.Identifier(List.of(schemaAlias), table))
@@ -221,14 +204,23 @@ public final class IcebergRestCatalogService {
         loaded.metadata(),
         IcebergStorageCredential.legacyConfig(
             loaded.credentials(),
-            "v1/shares"
-                + StorageLocations.encodePath(ObjectNames.normalize(share))
+            "v1/"
+                + prefix(ObjectNames.normalize(share))
                 + "/namespaces"
                 + StorageLocations.encodePath(ObjectNames.normalize(namespace))
                 + "/tables"
                 + StorageLocations.encodePath(ObjectNames.normalize(table))
                 + "/credentials"),
         loaded.credentials());
+  }
+
+  /**
+   * The prefix under which a client addresses {@code shareName}. Clients put it in request paths as
+   * is, so the share name is percent-encoded, which a share name with a reserved URI character such
+   * as {@code #} needs.
+   */
+  static String prefix(String shareName) {
+    return "shares" + StorageLocations.encodePath(shareName);
   }
 
   /** Whether the client's comma-separated access delegation mechanisms include vended ones. */
@@ -311,23 +303,14 @@ public final class IcebergRestCatalogService {
   }
 
   /**
-   * The page a client asked for. A request without a pageToken gets every result and no
-   * next-page-token whatever its pageSize, as the Iceberg REST spec requires of a server that
+   * The page of {@code items} a client asked for. A request without a pageToken gets every item and
+   * no next-page-token whatever its pageSize, as the Iceberg REST spec requires of a server that
    * supports pagination; an empty pageToken is how a client starts paging.
    */
-  private static <T> ListResponse<T> listPage(
-      Integer pageSize, String pageToken, BiFunction<Integer, String, ListResponse<T>> list) {
-    if (pageToken != null) {
-      return list.apply(pageSize, pageToken);
-    }
-    List<T> items = new ArrayList<>();
-    String next = "";
-    do {
-      ListResponse<T> page = list.apply(null, next);
-      items.addAll(page.items());
-      next = page.nextPageToken();
-    } while (next != null);
-    return new ListResponse<>(items, null);
+  private static <T> ListResponse<T> page(List<T> items, Integer pageSize, String pageToken) {
+    return pageToken == null
+        ? new ListResponse<>(items, null)
+        : Pagination.page(pageSize, pageToken, items);
   }
 
   private static void requirePageSize(Integer pageSize) {

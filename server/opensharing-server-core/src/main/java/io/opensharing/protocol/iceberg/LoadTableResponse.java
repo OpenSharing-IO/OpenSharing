@@ -17,9 +17,9 @@ import java.util.TreeSet;
  *  "storage-credentials": [{"prefix": "<table location>", "config": {...}}]}
  * }</pre>
  *
- * @param config the properties of all the table's credentials, and the refresh endpoint of the
- *     first, for clients that predate {@code storage-credentials}; null when none were asked for.
- *     See {@link IcebergStorageCredential#legacyConfig}.
+ * @param config the properties of all the table's credentials, and the refresh endpoints Iceberg
+ *     can use with them, for clients that predate {@code storage-credentials}; null when none were
+ *     asked for. See {@link IcebergStorageCredential#legacyConfig}.
  */
 public record LoadTableResponse(
     @JsonProperty("metadata-location") String metadataLocation,

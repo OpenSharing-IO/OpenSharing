@@ -12,6 +12,7 @@ import io.opensharing.catalog.StorageCredentials;
 import io.opensharing.exception.CatalogException;
 import io.opensharing.protocol.iceberg.LoadTableResponse;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -22,48 +23,103 @@ class IcebergStorageCredentialTest {
   private static final String EXPIRES_AT = Long.toString(EXPIRATION.toEpochMilli());
 
   @Test
-  void advertisesRefreshOnlyForExpiringCredentials() {
-    // S3 requires both the session token and expiry.
-    IcebergStorageCredential session =
-        new IcebergStorageCredential(
-            "s3://bucket/t",
-            Map.of("s3.session-token", "token", "s3.session-token-expires-at-ms", "1"));
-    // Session credentials advertise the S3 refresher.
+  void legacyConfigAdvertisesRefreshOnlyForExpiringCredentials() {
+    // S3 session credentials, with their expiry, advertise the S3 refresher.
     assertEquals(
         "path",
-        session.configWithRefreshEndpoint("path").get("client.refresh-credentials-endpoint"));
+        refreshConfig("s3://bucket/t", "s3.session-token", "s3.session-token-expires-at-ms")
+            .get("client.refresh-credentials-endpoint"));
     // Static S3 credentials and an incomplete session cannot use the refresher.
-    for (Map<String, String> config :
-        List.of(Map.of("s3.access-key-id", "key"), Map.of("s3.session-token", "token"))) {
-      assertFalse(
-          new IcebergStorageCredential("s3://bucket/t", config)
-              .configWithRefreshEndpoint("path")
-              .containsKey("client.refresh-credentials-endpoint"));
-    }
+    assertFalse(
+        refreshConfig("s3://bucket/t", "s3.access-key-id")
+            .containsKey("client.refresh-credentials-endpoint"));
+    assertFalse(
+        refreshConfig("s3://bucket/t", "s3.session-token")
+            .containsKey("client.refresh-credentials-endpoint"));
     // GCS and ADLS use their own endpoint keys when expiration is present.
-    IcebergStorageCredential gcs =
-        new IcebergStorageCredential(
-            "gs://bucket/t",
-            Map.of("gcs.oauth2.token", "token", "gcs.oauth2.token-expires-at", "1"));
-    IcebergStorageCredential adls =
-        new IcebergStorageCredential(
-            "abfss://container@acct/t", Map.of("adls.sas-token-expires-at-ms.acct", "1"));
-    // Each refresher sees its provider's endpoint.
     assertEquals(
         "path",
-        gcs.configWithRefreshEndpoint("path").get("gcs.oauth2.refresh-credentials-endpoint"));
+        refreshConfig("gs://bucket/t", "gcs.oauth2.token", "gcs.oauth2.token-expires-at")
+            .get("gcs.oauth2.refresh-credentials-endpoint"));
     assertEquals(
-        "path", adls.configWithRefreshEndpoint("path").get("adls.refresh-credentials-endpoint"));
+        "path",
+        refreshConfig("abfss://container@acct/t", "adls.sas-token-expires-at-ms.acct")
+            .get("adls.refresh-credentials-endpoint"));
     // Without expiry neither provider advertises refresh.
     assertFalse(
-        new IcebergStorageCredential("gs://bucket/t", Map.of("gcs.oauth2.token", "token"))
-            .configWithRefreshEndpoint("path")
+        refreshConfig("gs://bucket/t", "gcs.oauth2.token")
             .containsKey("gcs.oauth2.refresh-credentials-endpoint"));
     assertFalse(
-        new IcebergStorageCredential(
-                "abfss://container@acct/t", Map.of("adls.sas-token.acct", "token"))
-            .configWithRefreshEndpoint("path")
+        refreshConfig("abfss://container@acct/t", "adls.sas-token.acct")
             .containsKey("adls.refresh-credentials-endpoint"));
+  }
+
+  /** The legacy config of one credential at {@code prefix} that sets {@code properties}. */
+  private static Map<String, String> refreshConfig(String prefix, String... properties) {
+    Map<String, String> config = new LinkedHashMap<>();
+    for (String property : properties) {
+      config.put(property, "1");
+    }
+    return IcebergStorageCredential.legacyConfig(
+        List.of(new IcebergStorageCredential(prefix, config)), "path");
+  }
+
+  @Test
+  void legacyConfigHasTheSasTokenOfEveryAzureAccount() {
+    // A table in one Azure account with files in a second, most specific credential first.
+    List<IcebergStorageCredential> credentials =
+        List.of(
+            azure("abfss://data@root.dfs.core.windows.net/table/", "root-sas"),
+            azure("abfss://data@aux.dfs.core.windows.net/files/", "aux-sas"));
+
+    Map<String, String> config = IcebergStorageCredential.legacyConfig(credentials, "path");
+
+    // A client that reads only config finds a token for each account, by host and by name.
+    assertEquals("root-sas", config.get("adls.sas-token.root.dfs.core.windows.net"));
+    assertEquals("aux-sas", config.get("adls.sas-token.aux.dfs.core.windows.net"));
+    assertEquals("root-sas", config.get("adls.sas-token.root"));
+    assertEquals("aux-sas", config.get("adls.sas-token.aux"));
+    // It holds every property of both credentials.
+    credentials.forEach(
+        credential ->
+            credential.config().forEach((key, value) -> assertEquals(value, config.get(key))));
+  }
+
+  @Test
+  void legacyConfigKeepsTheMostSpecificValueOfASharedProperty() {
+    // Two S3 credentials set the same properties; the table's own comes first.
+    List<IcebergStorageCredential> credentials =
+        List.of(s3("s3://bucket/table/", "table-key"), s3("s3://bucket/", "bucket-key"));
+
+    Map<String, String> config = IcebergStorageCredential.legacyConfig(credentials, "path");
+
+    // config has S3's single key pair, the table's own.
+    assertEquals("table-key", config.get("s3.access-key-id"));
+    credentials
+        .get(0)
+        .config()
+        .forEach((key, value) -> assertEquals(value, config.get(key), key));
+  }
+
+  private static IcebergStorageCredential azure(String prefix, String sasToken) {
+    return IcebergStorageCredential.from(
+        new StorageCredentials(
+            prefix,
+            CloudProvider.AZURE,
+            Map.of(StorageCredentials.SAS_TOKEN, sasToken),
+            EXPIRATION));
+  }
+
+  private static IcebergStorageCredential s3(String prefix, String accessKeyId) {
+    return IcebergStorageCredential.from(
+        new StorageCredentials(
+            prefix,
+            CloudProvider.AWS,
+            Map.of(
+                StorageCredentials.ACCESS_KEY_ID, accessKeyId,
+                StorageCredentials.SECRET_ACCESS_KEY, accessKeyId + "-secret",
+                StorageCredentials.SESSION_TOKEN, accessKeyId + "-token"),
+            EXPIRATION));
   }
 
   @Test

@@ -124,16 +124,6 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
     return new IcebergStorageCredential(prefix, config);
   }
 
-  /** Legacy loadTable config, including the refresh endpoint when the credential can expire. */
-  public Map<String, String> configWithRefreshEndpoint(String endpoint) {
-    Map<String, String> result = new LinkedHashMap<>(config);
-    String refresher = refreshEndpointProperty();
-    if (refresher != null) {
-      result.put(refresher, endpoint);
-    }
-    return Map.copyOf(result);
-  }
-
   /** The property naming the refresh endpoint of this credential's file IO, or null if none. */
   private String refreshEndpointProperty() {
     if (config.containsKey(S3_SESSION_TOKEN)
