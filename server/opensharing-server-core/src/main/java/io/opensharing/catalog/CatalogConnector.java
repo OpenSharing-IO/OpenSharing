@@ -52,7 +52,15 @@ public interface CatalogConnector {
         "the " + name() + " catalog cannot list the contents of a " + parent.type());
   }
 
-  /** Mints credentials scoped to the asset location, as {@code auth}. */
+  /**
+   * Mints credentials scoped to the asset location, as {@code auth}.
+   *
+   * <p>A table's read credentials must have the same storage prefixes as the read credentials
+   * {@link #resolveAsset} returns for it in {@link TableProperties#readCredentials()}. An Iceberg
+   * client is told whether it can refresh from the credentials {@code resolveAsset} returns, then
+   * refreshes with these, and Iceberg's refreshers fail if a storage that had one credential when
+   * the table was loaded has two at refresh.
+   */
   List<StorageCredentials> getStorageCredentials(CredentialRequest request, AuthContext auth);
 
   /**
