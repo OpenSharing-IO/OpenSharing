@@ -21,7 +21,7 @@ Only one of `awsTempCredentials`, `azureUserDelegationSas`, `gcpOauthToken`, or 
 | accessKeyId | String | The access key ID that identifies the temporary credentials. | [required] |
 | secretAccessKey | String | The secret access key that can be used to sign AWS API requests. | [required] |
 | sessionToken | String | The token that users must pass to the AWS API to use the temporary credentials. | [required] |
-| s3Endpoint | String | Endpoint of the S3-compatible store the credentials are for, such as `https://minio.example.com:9000`. Absent for AWS S3. | [optional] |
+| s3Endpoint | String | Endpoint of the S3-compatible store the credentials are for, such as `https://s3.example.com`. Absent for AWS S3. | [optional] |
 | s3Region | String | Region to sign requests for. Required when `s3Endpoint` is present. | [optional] |
 | s3PathStyleAccess | Boolean | Whether requests name the bucket in the path (`true`) rather than in the host name (`false`). Required when `s3Endpoint` is present, absent otherwise. | [optional] |
 
