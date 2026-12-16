@@ -99,8 +99,7 @@ public class ProtocolIcebergTables {
           "catalog Iceberg table '" + table.fullName() + "' has no metadata location");
     }
     // A recipient reads only inside the table's location.
-    if (!StorageLocations.covers(
-        StorageLocations.icebergPath(root), StorageLocations.icebergPath(metadataLocation))) {
+    if (!StorageLocations.icebergCovers(root, metadataLocation)) {
       throw new CatalogException(
           "catalog Iceberg table '"
               + table.fullName()

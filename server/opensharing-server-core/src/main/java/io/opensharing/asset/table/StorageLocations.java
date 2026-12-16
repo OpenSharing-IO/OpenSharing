@@ -143,18 +143,28 @@ public final class StorageLocations {
   /**
    * Whether the catalog credential {@code prefix} covers the catalog location {@code location},
    * compared as Iceberg paths. Iceberg addresses R2 by bucket alone, so an {@code s3://} prefix
-   * covers an R2 location by bucket and key; but R2 locations of two accounts, whose buckets may
-   * share a name, never cover each other.
+   * covers an R2 location by bucket and key; but an R2 prefix covers only its own account's
+   * locations, not an S3 location or another account's bucket of the same name.
    */
   public static boolean credentialCovers(String prefix, String location) {
     if (!covers(icebergCredentialPath(prefix), icebergPath(location))) {
       return false;
     }
     String prefixAccount = r2Account(prefix);
-    String locationAccount = r2Account(location);
-    return prefixAccount == null
-        || locationAccount == null
-        || prefixAccount.equalsIgnoreCase(locationAccount);
+    return prefixAccount == null || prefixAccount.equalsIgnoreCase(r2Account(location));
+  }
+
+  /**
+   * Whether {@code path} is {@code location} or under it, compared as Iceberg paths. Iceberg writes
+   * an R2 table's paths as {@code s3://} ones, so such a path is under an R2 location by bucket and
+   * key, but an R2 path is under only an R2 location of its own account.
+   */
+  public static boolean icebergCovers(String location, String path) {
+    if (!covers(icebergPath(location), icebergPath(path))) {
+      return false;
+    }
+    String pathAccount = r2Account(path);
+    return pathAccount == null || pathAccount.equalsIgnoreCase(r2Account(location));
   }
 
   /**
@@ -180,12 +190,27 @@ public final class StorageLocations {
     String coveringPrefix = prefixes.get(covering);
     for (String other : prefixes) {
       if (icebergCredentialPath(other).length() > longest
-          && credentialCovers(coveringPrefix, other)
+          && prefixCovers(coveringPrefix, other)
           && !credentialCovers(other, root)) {
         return -1;
       }
     }
     return covering;
+  }
+
+  /**
+   * Whether the credential {@code prefix} covers the credential prefix {@code other}. Either may
+   * name R2 storage in {@code s3://} form, so R2 accounts are compared only when both name one.
+   */
+  private static boolean prefixCovers(String prefix, String other) {
+    if (!covers(icebergCredentialPath(prefix), icebergCredentialPath(other))) {
+      return false;
+    }
+    String prefixAccount = r2Account(prefix);
+    String otherAccount = r2Account(other);
+    return prefixAccount == null
+        || otherAccount == null
+        || prefixAccount.equalsIgnoreCase(otherAccount);
   }
 
   /** The account host of an R2 location, or null for any other location. */

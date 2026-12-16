@@ -305,6 +305,27 @@ class ProtocolIcebergTablesTest {
     assertEquals("s3://bucket/t/", result.credentials().get(0).prefix());
   }
 
+  @Test
+  void rejectsMetadataInAnotherR2AccountsBucket() {
+    // The metadata is in a bucket of the same name in another R2 account.
+    ResolvedAsset resolved =
+        ResolvedAsset.builder(AssetType.TABLE, "main.lake.trips")
+            .location(new AssetLocation("r2://bucket@a.r2.cloudflarestorage.com/t/", List.of()))
+            .additionalProperties(
+                new TableProperties(
+                    DataSourceFormat.ICEBERG,
+                    "r2://bucket@b.r2.cloudflarestorage.com/t/metadata/v1.json",
+                    "{}",
+                    List.of(),
+                    Map.of()))
+            .build();
+
+    // It is outside the table's location, which is a catalog failure.
+    assertThrows(
+        CatalogException.class,
+        () -> tablesResolving(resolved).loadTable(null, "share", "lake", "trips", false));
+  }
+
   private static StorageCredentials credential(String prefix, CloudProvider provider) {
     return new StorageCredentials(
         prefix,
