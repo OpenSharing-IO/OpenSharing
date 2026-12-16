@@ -36,6 +36,15 @@ class ObjectNamesTest {
   }
 
   @Test
+  void rejectsNamesThatAreDotSegments() {
+    // Names that allow periods can't be . or .., which a URL path can't carry as a segment.
+    for (String name : new String[] {".", ".."}) {
+      assertThrows(IllegalArgumentException.class, () -> ObjectNames.validateShareName(name));
+      assertThrows(IllegalArgumentException.class, () -> ObjectNames.validateRecipientName(name));
+    }
+  }
+
+  @Test
   void rejectsEmptyAndOverlongNames() {
     assertThrows(IllegalArgumentException.class, () -> ObjectNames.validateShareName(""));
     assertThrows(IllegalArgumentException.class, () -> ObjectNames.validateShareName(null));
