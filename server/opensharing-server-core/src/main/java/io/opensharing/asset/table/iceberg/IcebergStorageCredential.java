@@ -140,12 +140,17 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
   }
 
   /**
-   * Legacy loadTable config, for clients that read only it: the properties of all {@code
-   * credentials}, most specific first, and the refresh endpoints Iceberg's file IO can use with
-   * them. A property two credentials both set, such as S3's single access key, keeps the most
-   * specific credential's value. Properties keyed by storage account, such as Azure's {@code
-   * adls.sas-token.<account>}, are kept for every account, so such a client also reads the table's
-   * files in other accounts.
+   * Legacy loadTable config, for clients that read only it: the properties of {@code credentials},
+   * most specific first, and the refresh endpoints Iceberg's file IO can use with them.
+   *
+   * <p>Clients that read {@code storage-credentials} also apply config under each credential, whose
+   * own properties replace config's, so a property one S3 credential sets and another doesn't, such
+   * as an R2 endpoint or a session token, would reach the other's client. Config therefore has the
+   * S3 properties of only the most specific credential with S3 properties, whatever its prefix, and
+   * only when every other one sets each of them too, so a client that reads only config gets one
+   * whole credential or none. Likewise for GCS. Properties keyed by storage account, such as
+   * Azure's {@code adls.sas-token.<account>}, are kept for every account, so a client that reads
+   * only config also reads the table's files in other accounts.
    *
    * <p>Clients that read {@code storage-credentials} also apply config to each of them, and a
    * refresher replaces the credentials of its storage with those {@code loadCredentials} returns.
@@ -156,9 +161,21 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
    */
   public static Map<String, String> legacyConfig(
       List<IcebergStorageCredential> credentials, String endpoint) {
+    List<IcebergStorageCredential> withS3 = withProperties(credentials, "s3.");
+    List<IcebergStorageCredential> withGcs = withProperties(credentials, "gcs.");
     Map<String, String> result = new LinkedHashMap<>();
     for (IcebergStorageCredential credential : credentials) {
-      credential.config().forEach(result::putIfAbsent);
+      List<IcebergStorageCredential> sameStorage =
+          withS3.contains(credential)
+              ? withS3
+              : withGcs.contains(credential) ? withGcs : List.of(credential);
+      // Only the storage's most specific credential, whole, when the others replace all of it.
+      Set<String> properties = credential.config().keySet();
+      boolean replacedByEveryOther =
+          sameStorage.stream().allMatch(other -> other.config().keySet().containsAll(properties));
+      if (credential.equals(sameStorage.get(0)) && replacedByEveryOther) {
+        credential.config().forEach(result::putIfAbsent);
+      }
     }
     List<IcebergStorageCredential> s3 = inScheme(credentials, "s3");
     if (s3.size() == 1 && S3_REFRESH_ENDPOINT.equals(s3.get(0).refreshEndpointProperty())) {
@@ -187,6 +204,16 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
       result.put(ADLS_REFRESH_ENDPOINT, endpoint);
     }
     return Map.copyOf(result);
+  }
+
+  /** The credentials with a property whose name starts with {@code start}, such as {@code s3.}. */
+  private static List<IcebergStorageCredential> withProperties(
+      List<IcebergStorageCredential> credentials, String start) {
+    return credentials.stream()
+        .filter(
+            credential ->
+                credential.config().keySet().stream().anyMatch(key -> key.startsWith(start)))
+        .toList();
   }
 
   /** The credentials whose prefix starts with {@code scheme}, as Iceberg's refreshers pick them. */
