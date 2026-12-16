@@ -22,7 +22,7 @@ Only one of `awsTempCredentials`, `azureUserDelegationSas`, `gcpOauthToken`, or 
 | secretAccessKey | String | The secret access key that can be used to sign AWS API requests. | [required] |
 | sessionToken | String | The token that users must pass to the AWS API to use the temporary credentials. | [required] |
 | s3Endpoint | String | Endpoint of the S3-compatible store the credentials are for, such as `https://s3.example.com`. Absent for AWS S3. | [optional] |
-| s3Region | String | Region to sign requests for. Required when `s3Endpoint` is present. | [optional] |
+| s3Region | String | Region to sign requests for. Required when `s3Endpoint` is present; may also be set for AWS S3. | [optional] |
 | s3PathStyleAccess | Boolean | Whether requests name the bucket in the path (`true`) rather than in the host name (`false`). Required when `s3Endpoint` is present, absent otherwise. | [optional] |
 
 A client that does not read `s3Endpoint` sends the credentials to AWS instead of the S3-compatible store.
@@ -53,3 +53,5 @@ A server that mints AWS credentials with a session policy names the storage loca
 | accessKeyId | String | The access key ID that identifies the temporary credentials. | [required] |
 | secretAccessKey | String | The secret access key. | [required] |
 | sessionToken | String | The session token. | [required] |
+
+The endpoint is the host of the storage location the credentials cover, such as a table's `location` or a volume's `storageLocation`, which has the form `r2://<bucket>@<account_id>.r2.cloudflarestorage.com/<path>`; requests are signed for region `auto`.
