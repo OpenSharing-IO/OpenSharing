@@ -282,7 +282,13 @@ public final class LocalCatalogConnector implements CatalogConnector {
   private StorageCredentials mintReadCredentials(String location, Duration ttl) {
     Instant expiration = Instant.now().plus(ttl);
     if (credentials.mode() == LocalCatalogFile.CredentialMode.ENV) {
-      return envCredentials(location, expiration);
+      try {
+        return envCredentials(location, expiration);
+      } catch (IllegalArgumentException invalid) {
+        // Such as a location that isn't a valid URI, or a key the cloud SDK rejects.
+        throw new CatalogException(
+            "cannot mint environment credentials for '" + location + "'", invalid);
+      }
     }
     CloudProvider provider = credentials.provider();
     return new StorageCredentials(location, provider, fakeValues(provider, expiration), expiration);

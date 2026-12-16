@@ -337,6 +337,32 @@ class LocalCatalogConnectorTest {
         () -> connector.getStorageCredentials(request, AuthContext.of(ALICE)));
   }
 
+  @Test
+  void reportsALocationThatIsNotAUriAsACatalogFailure() {
+    // A location with a space isn't a valid URI, which environment credentials parse it as.
+    LocalCatalogConnector connector =
+        connector(
+            """
+            credentials:
+              provider: AWS
+              mode: ENV
+            assets:
+              - identifier: main.sales.spaced
+                storageLocation: s3://bucket/my data/t/
+                format: delta
+            """);
+    CredentialRequest request =
+        new CredentialRequest(
+            AssetType.TABLE, "main.sales.spaced", null, null, StorageOperation.READ, null);
+
+    // A catalog failure, not the IllegalArgumentException a caller answers as its own error.
+    CatalogException failed =
+        assertThrows(
+            CatalogException.class,
+            () -> connector.getStorageCredentials(request, AuthContext.of(ALICE)));
+    assertTrue(failed.getCause() instanceof IllegalArgumentException);
+  }
+
   private static ResolvedAsset resolve(String identifier, UserContext user) {
     return sample()
         .resolveAsset(

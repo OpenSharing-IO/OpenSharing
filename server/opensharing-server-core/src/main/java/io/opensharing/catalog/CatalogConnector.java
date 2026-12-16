@@ -4,6 +4,7 @@ import io.opensharing.auth.AuthContext;
 import io.opensharing.auth.Privilege;
 import io.opensharing.auth.UserContext;
 import io.opensharing.exception.AssetNotFoundException;
+import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.UnsupportedAssetTypeException;
 import java.util.List;
 
@@ -17,6 +18,10 @@ import java.util.List;
  * call carries an {@link AuthContext}, so the catalog authenticates the caller and enforces the
  * permission model OpenSharing needs, while the OpenSharing server implements the core sharing
  * protocol.
+ *
+ * <p>A connector reports its failures as {@link CatalogException} or a subclass, which recipients
+ * get as a 502 without its message. OpenSharing answers any other exception as its own: an {@link
+ * IllegalArgumentException}, for example, as an invalid request with its message.
  */
 public interface CatalogConnector {
 
