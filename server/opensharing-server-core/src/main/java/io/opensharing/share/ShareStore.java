@@ -92,6 +92,15 @@ public class ShareStore {
     return tx.inTransaction(true, em -> checkOwner(getOrThrow(em, name, LockModeType.NONE), user));
   }
 
+  /**
+   * Looks up a share by id. A host that embeds OpenSharing and keeps share ids in its own records,
+   * such as for authorization, reads the share back through this rather than querying the share
+   * tables itself.
+   */
+  public Optional<ShareEntity> findById(UUID id) {
+    return tx.inTransaction(true, em -> Optional.ofNullable(em.find(ShareEntity.class, id)));
+  }
+
   /** Shares of any owner, ordered by name; names are unique, so the order is total. */
   public List<ShareEntity> list(int offset, int limit) {
     return tx.inTransaction(

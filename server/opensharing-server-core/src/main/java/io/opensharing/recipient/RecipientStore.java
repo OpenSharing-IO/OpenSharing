@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Storage for recipients and their tokens. Names are stored lowercase and looked up
@@ -84,6 +85,15 @@ public class RecipientStore {
   /** Looks up a recipient by name in any case. Fails with not-found when it does not exist. */
   public RecipientEntity getOrThrow(String name) {
     return tx.inTransaction(true, em -> getOrThrow(em, name, LockModeType.NONE));
+  }
+
+  /**
+   * Looks up a recipient by id. A host that embeds OpenSharing and keeps recipient ids in its own
+   * records, such as for authorization, reads the recipient back through this rather than querying
+   * the recipient tables itself.
+   */
+  public Optional<RecipientEntity> findById(UUID id) {
+    return tx.inTransaction(true, em -> Optional.ofNullable(em.find(RecipientEntity.class, id)));
   }
 
   /** The newest token's activation code, or null once it has been redeemed. */
