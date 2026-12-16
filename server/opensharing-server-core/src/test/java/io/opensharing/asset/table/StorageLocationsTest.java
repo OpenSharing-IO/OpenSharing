@@ -107,6 +107,47 @@ class StorageLocationsTest {
   }
 
   @Test
+  void azureLocationsWithAndWithoutTlsAreTheSame() {
+    // abfs and abfss, like wasb and wasbs, differ only in whether requests use TLS.
+    assertTrue(
+        StorageLocations.credentialCovers(
+            "abfs://c@acct.dfs.core.windows.net/", "abfss://c@acct.dfs.core.windows.net/t/"));
+    assertTrue(
+        StorageLocations.credentialCovers(
+            "abfss://c@acct.dfs.core.windows.net/", "abfs://c@acct.dfs.core.windows.net/t/"));
+    assertTrue(
+        StorageLocations.credentialCovers(
+            "wasb://c@acct.blob.core.windows.net/", "wasbs://c@acct.blob.core.windows.net/t/"));
+  }
+
+  @Test
+  void wasbLocationsAreTheirAccountsDataLakeLocations() {
+    // Iceberg reads WASB paths through the Data Lake APIs, at the account's Data Lake host.
+    assertEquals(
+        "abfss://c@acct.dfs.core.windows.net/t/",
+        StorageLocations.icebergPath("wasbs://c@acct.blob.core.windows.net/t/"));
+    assertTrue(
+        StorageLocations.credentialCovers(
+            "wasbs://c@acct.blob.core.windows.net/", "abfss://c@acct.dfs.core.windows.net/t/"));
+    // At another host, a WASB location is only its wasbs form.
+    assertEquals(
+        "wasbs://c@blobs.example.com/t/",
+        StorageLocations.icebergPath("wasb://c@blobs.example.com/t/"));
+  }
+
+  @Test
+  void abfssCoversNoWasbLocation() {
+    String wasb = "wasbs://c@acct.blob.core.windows.net/t/";
+    String abfss = "abfss://c@acct.dfs.core.windows.net/t/";
+    // A WASB table's paths can be abfss ones, but a WASB path is not under an abfss location.
+    assertTrue(StorageLocations.icebergCovers(wasb, abfss + "metadata/v1.json"));
+    assertFalse(StorageLocations.icebergCovers(abfss, wasb + "metadata/v1.json"));
+    // Iceberg looks a WASB path's token up by the Blob host, and an abfss credential has none.
+    assertTrue(StorageLocations.credentialCovers(wasb, wasb));
+    assertFalse(StorageLocations.credentialCovers(abfss, wasb));
+  }
+
+  @Test
   void rootCredentialIsTheMostSpecificCoveringOne() {
     List<String> prefixes = List.of("s3://bucket/", "s3://other/x/y/z/", "s3://bucket/t/");
     // The table's own credential, not the longer one elsewhere or the bucket-wide one.

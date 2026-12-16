@@ -116,6 +116,20 @@ class IcebergLoadTableRefreshTest {
     }
   }
 
+  /**
+   * Iceberg's refresher looks up each Azure token by its path's host, which for a WASB table's
+   * abfss files is a Data Lake host no WASB prefix contains, so none is advertised for one.
+   */
+  @Test
+  void legacyConfigAdvertisesNoAdlsRefresherForAWasbCredential() {
+    IcebergStorageCredential wasb = azure("wasbs://data@root.blob.core.windows.net/table/");
+    assertFalse(load(List.of(wasb)).config().containsKey("adls.refresh-credentials-endpoint"));
+    // Nor next to an abfss credential, since the refresher would serve the WASB table's files too.
+    IcebergStorageCredential abfss = azure("abfss://data@aux.dfs.core.windows.net/files/");
+    assertFalse(
+        load(List.of(abfss, wasb)).config().containsKey("adls.refresh-credentials-endpoint"));
+  }
+
   /** An expiring Azure credential for the account host in {@code prefix}. */
   private static IcebergStorageCredential azure(String prefix) {
     int at = prefix.indexOf('@');

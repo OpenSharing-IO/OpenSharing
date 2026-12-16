@@ -20,6 +20,15 @@ public final class StorageLocations {
   /** Azure file URLs are signed only for abfs:// and abfss://, so WASB tables are not read. */
   public static final Set<String> AZURE_SCHEMES = Set.of("abfs", "abfss");
 
+  /** Azure Blob Storage through the WASB driver, which Iceberg reads through the Data Lake APIs. */
+  public static final Set<String> WASB_SCHEMES = Set.of("wasb", "wasbs");
+
+  /** The host suffix of an Azure storage account's Blob endpoint, which WASB paths name. */
+  public static final String AZURE_BLOB_ENDPOINT = ".blob.core.windows.net";
+
+  /** The host suffix of the same account's Data Lake endpoint, which abfs paths name. */
+  public static final String AZURE_DFS_ENDPOINT = ".dfs.core.windows.net";
+
   public static final Set<String> GCS_SCHEMES = Set.of("gs");
 
   public static final Set<String> R2_SCHEMES = Set.of("r2");
@@ -88,14 +97,22 @@ public final class StorageLocations {
   }
 
   /**
-   * {@code location} as Iceberg locations are compared: the S3 aliases (s3a, s3n) as s3, and R2
-   * objects, which Iceberg reads through S3FileIO, as s3 paths. A malformed R2 location comes from
-   * the catalog, so it is a catalog failure.
+   * {@code location} as Iceberg locations are compared: the S3 aliases (s3a, s3n) as s3, abfs as
+   * abfss, which differs only in using TLS, WASB locations at an account's Blob host as the abfss
+   * ones at its Data Lake host, through which Iceberg reads them, and R2 objects, which Iceberg
+   * reads through S3FileIO, as s3 paths. A malformed R2 location comes from the catalog, so it is a
+   * catalog failure.
    */
   public static String icebergPath(String location) {
     String scheme = scheme(location);
     if (S3_SCHEMES.contains(scheme)) {
       return "s3" + location.substring(scheme.length());
+    }
+    if ("abfs".equals(scheme)) {
+      return "abfss" + location.substring(scheme.length());
+    }
+    if (WASB_SCHEMES.contains(scheme)) {
+      return wasbAsDataLake(location, scheme);
     }
     if ("r2".equals(scheme)) {
       R2Object object;
@@ -110,6 +127,27 @@ public final class StorageLocations {
       return localUri(location);
     }
     return location;
+  }
+
+  /**
+   * A WASB location as the abfss one at its account's Data Lake host, or, at another host, as its
+   * wasbs form.
+   */
+  private static String wasbAsDataLake(String location, String scheme) {
+    String rest = location.substring(scheme.length() + "://".length());
+    int at = rest.indexOf('@');
+    int slash = rest.indexOf('/');
+    int end = slash < 0 ? rest.length() : slash;
+    String host = at < 0 || at > end ? "" : rest.substring(at + 1, end);
+    if (!host.toLowerCase(Locale.ROOT).endsWith(AZURE_BLOB_ENDPOINT)) {
+      return "wasbs" + location.substring(scheme.length());
+    }
+    String account = host.substring(0, host.length() - AZURE_BLOB_ENDPOINT.length());
+    return "abfss://"
+        + rest.substring(0, at + 1)
+        + account
+        + AZURE_DFS_ENDPOINT
+        + rest.substring(end);
   }
 
   /**
@@ -144,10 +182,16 @@ public final class StorageLocations {
    * Whether the catalog credential {@code prefix} covers the catalog location {@code location},
    * compared as Iceberg paths. Iceberg addresses R2 by bucket alone, so an {@code s3://} prefix
    * covers an R2 location by bucket and key; but an R2 prefix covers only its own account's
-   * locations, not an S3 location or another account's bucket of the same name.
+   * locations, not an S3 location or another account's bucket of the same name. Likewise a WASB
+   * prefix covers its account's abfss locations, but only a WASB prefix covers a WASB location:
+   * Iceberg looks a path's token up by its host, and an abfss credential has none for the Blob
+   * host.
    */
   public static boolean credentialCovers(String prefix, String location) {
     if (!covers(icebergCredentialPath(prefix), icebergPath(location))) {
+      return false;
+    }
+    if (isWasb(location) && !isWasb(prefix)) {
       return false;
     }
     String prefixAccount = r2Account(prefix);
@@ -157,10 +201,14 @@ public final class StorageLocations {
   /**
    * Whether {@code path} is {@code location} or under it, compared as Iceberg paths. Iceberg writes
    * an R2 table's paths as {@code s3://} ones, so such a path is under an R2 location by bucket and
-   * key, but an R2 path is under only an R2 location of its own account.
+   * key, but an R2 path is under only an R2 location of its own account. Likewise a WASB table's
+   * paths can be abfss ones, but a WASB path is under only a WASB location.
    */
   public static boolean icebergCovers(String location, String path) {
     if (!covers(icebergPath(location), icebergPath(path))) {
+      return false;
+    }
+    if (isWasb(path) && !isWasb(location)) {
       return false;
     }
     String pathAccount = r2Account(path);
@@ -211,6 +259,10 @@ public final class StorageLocations {
     return prefixAccount == null
         || otherAccount == null
         || prefixAccount.equalsIgnoreCase(otherAccount);
+  }
+
+  private static boolean isWasb(String location) {
+    return WASB_SCHEMES.contains(scheme(location));
   }
 
   /** The account host of an R2 location, or null for any other location. */

@@ -323,6 +323,50 @@ class ProtocolIcebergTablesTest {
   }
 
   @Test
+  void loadsAbfssMetadataUnderAWasbRoot() {
+    // Iceberg reads a WASB table through the Data Lake APIs, so its metadata can be at the abfss
+    // path of the account's Data Lake host.
+    String metadata = "abfss://c@acct.dfs.core.windows.net/t/metadata/v1.json";
+    String wasb = "wasbs://c@acct.blob.core.windows.net/t/";
+
+    IcebergTable result =
+        tablesResolving(azureTable(wasb, metadata, wasb))
+            .loadTable(null, "share", "lake", "trips", true);
+
+    assertEquals(metadata, result.metadataLocation());
+    // The credential has the token for the files at the Data Lake host.
+    assertEquals(
+        "sv=sig",
+        result.credentials().get(0).config().get("adls.sas-token.acct.dfs.core.windows.net"));
+  }
+
+  @Test
+  void rejectsAnAbfssCredentialForAWasbRoot() {
+    // An abfss credential has no token for the Blob host, by which Iceberg looks up the token of
+    // a WASB table's files.
+    String wasb = "wasbs://c@acct.blob.core.windows.net/t/";
+    ResolvedAsset resolved =
+        azureTable(wasb, wasb + "metadata/v1.json", "abfss://c@acct.dfs.core.windows.net/t/");
+
+    assertThrows(
+        CatalogException.class,
+        () -> tablesResolving(resolved).loadTable(null, "share", "lake", "trips", true));
+  }
+
+  @Test
+  void rejectsWasbMetadataUnderAnAbfssRoot() {
+    // An abfss table's credential has no token for the Blob host, so the table's metadata cannot
+    // be at a WASB path.
+    String abfss = "abfss://c@acct.dfs.core.windows.net/t/";
+    ResolvedAsset resolved =
+        azureTable(abfss, "wasbs://c@acct.blob.core.windows.net/t/metadata/v1.json", abfss);
+
+    assertThrows(
+        CatalogException.class,
+        () -> tablesResolving(resolved).loadTable(null, "share", "lake", "trips", true));
+  }
+
+  @Test
   void loadsS3MetadataUnderAnR2Root() {
     // Iceberg writes s3:// metadata locations for R2 tables.
     ResolvedAsset resolved =
@@ -379,6 +423,25 @@ class ProtocolIcebergTablesTest {
             StorageCredentials.ACCESS_KEY_ID, "key",
             StorageCredentials.SECRET_ACCESS_KEY, "secret"),
         Instant.parse("2026-01-01T00:00:00Z"));
+  }
+
+  /** An Iceberg table at {@code root} with one Azure credential, for {@code credentialPrefix}. */
+  private static ResolvedAsset azureTable(String root, String metadata, String credentialPrefix) {
+    return ResolvedAsset.builder(AssetType.TABLE, "main.lake.trips")
+        .location(new AssetLocation(root, List.of()))
+        .additionalProperties(
+            new TableProperties(
+                DataSourceFormat.ICEBERG,
+                metadata,
+                "{}",
+                List.of(
+                    new StorageCredentials(
+                        credentialPrefix,
+                        CloudProvider.AZURE,
+                        Map.of(StorageCredentials.SAS_TOKEN, "sv=sig"),
+                        Instant.parse("2026-01-01T00:00:00Z"))),
+                Map.of()))
+        .build();
   }
 
   private static ProtocolIcebergTables tablesResolving(ResolvedAsset resolved) {
