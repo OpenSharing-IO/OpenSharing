@@ -2,7 +2,7 @@
 
 A volume is a shared directory in cloud storage. The protocol places no constraints on the format or structure of the files in it, so a provider can share arbitrary files, such as ML model artifacts, agent skills, raw data files or images, without structuring them as tables.
 
-A recipient reads a volume's files directly from cloud storage, as with [directory-based table access](TABLES.md#generate-temporary-table-credential): the server issues temporary cloud credentials scoped to the volume's storage location, and the recipient uses them with the cloud storage API.
+A recipient reads a volume's files directly from cloud storage, as with [directory-based table access](https://github.com/delta-io/delta-sharing/blob/main/PROTOCOL.md#generate-temporary-table-credential): the server issues temporary cloud credentials scoped to the volume's storage location, and the recipient uses them with the cloud storage API.
 
 - [REST APIs](#rest-apis)
     - [Volume Object](#volume-object)
@@ -15,7 +15,7 @@ A recipient reads a volume's files directly from cloud storage, as with [directo
 
 ## REST APIs
 
-Here are the APIs to access volumes in the OpenSharing Protocol. All of the REST APIs use [bearer tokens for authorization](https://tools.ietf.org/html/rfc6750). The `{prefix}` of each API is configurable, and servers hosted by different providers may pick different prefixes.
+Here are the APIs to access volumes in the OpenSharing Protocol. All of the REST APIs currently use [bearer tokens for authorization](https://tools.ietf.org/html/rfc6750). The `{prefix}` of each API is configurable, and servers hosted by different providers may pick different prefixes.
 
 ### Volume Object
 
@@ -154,38 +154,6 @@ Note: the `nextPageToken` field may be an empty string or missing when there are
 </details>
 
 <details>
-<summary><b>403: The request is forbidden from being fulfilled.</b></summary>
-
-<table>
-<tr>
-<th>HTTP Response</th>
-<th>Value</th>
-</tr>
-<tr>
-<td>Header</td>
-<td>
-
-`Content-Type: application/json`
-
-</td>
-</tr>
-<tr>
-<td>Body</td>
-<td>
-
-```json
-{
-  "errorCode": "string",
-  "message": "string"
-}
-```
-
-</td>
-</tr>
-</table>
-</details>
-
-<details>
 <summary><b>404: The requested resource does not exist.</b></summary>
 
 <table>
@@ -272,38 +240,6 @@ Same response format as [List All Volumes in a Share](#list-all-volumes-in-a-sha
 
 <details>
 <summary><b>401: The request is unauthenticated.</b></summary>
-
-<table>
-<tr>
-<th>HTTP Response</th>
-<th>Value</th>
-</tr>
-<tr>
-<td>Header</td>
-<td>
-
-`Content-Type: application/json`
-
-</td>
-</tr>
-<tr>
-<td>Body</td>
-<td>
-
-```json
-{
-  "errorCode": "string",
-  "message": "string"
-}
-```
-
-</td>
-</tr>
-</table>
-</details>
-
-<details>
-<summary><b>403: The request is forbidden from being fulfilled.</b></summary>
 
 <table>
 <tr>
@@ -480,38 +416,6 @@ URL Parameters | **{share}**: The share name to query. It's case-insensitive.<br
 </details>
 
 <details>
-<summary><b>403: The request is forbidden from being fulfilled.</b></summary>
-
-<table>
-<tr>
-<th>HTTP Response</th>
-<th>Value</th>
-</tr>
-<tr>
-<td>Header</td>
-<td>
-
-`Content-Type: application/json`
-
-</td>
-</tr>
-<tr>
-<td>Body</td>
-<td>
-
-```json
-{
-  "errorCode": "string",
-  "message": "string"
-}
-```
-
-</td>
-</tr>
-</table>
-</details>
-
-<details>
 <summary><b>404: The requested resource does not exist.</b></summary>
 
 <table>
@@ -552,7 +456,7 @@ Generate temporary cloud credentials for a volume's storage location. The recipi
 - **Scope:** the credentials should allow only reading and listing the volume's `storageLocation` and everything under it, with no write access. The scope ends at a `/`, so credentials for `s3://bucket/vol1` do not reach `s3://bucket/vol10/`.
 - **Lifetime:** credentials should be short-lived; 1 hour or less is recommended. Credentials issued before the recipient's bearer token expires stay valid until their own `expirationTime`, so they outlive the token by at most their lifetime. A server that checks every storage request itself, instead of handing out cloud credentials, should apply revocation immediately.
 - **Removal:** removing a volume from a share, or the recipient's access to the share, takes effect for credentials already issued when they expire.
-- **Response:** unlike [Generate Temporary Table Credential](TABLES.md#generate-temporary-table-credential), the response is not wrapped in `credentials` and has no `location`, since the credentials always cover the volume's `storageLocation`.
+- **Response:** unlike [Generate Temporary Table Credential](https://github.com/delta-io/delta-sharing/blob/main/PROTOCOL.md#generate-temporary-table-credential), the response is not wrapped in `credentials` and has no `location`, since the credentials always cover the volume's `storageLocation`.
 
 <table>
 <tr>
@@ -643,7 +547,7 @@ Only one of `awsTempCredentials`, `azureUserDelegationSas`, `gcpOauthToken`, or 
     "secretAccessKey": "string",
     "sessionToken": "string"
   },
-  "expirationTime": 123456789
+  "expirationTime": 1234567890000
 }
 ```
 
@@ -686,38 +590,6 @@ Only one of `awsTempCredentials`, `azureUserDelegationSas`, `gcpOauthToken`, or 
 
 <details>
 <summary><b>401: The request is unauthenticated.</b></summary>
-
-<table>
-<tr>
-<th>HTTP Response</th>
-<th>Value</th>
-</tr>
-<tr>
-<td>Header</td>
-<td>
-
-`Content-Type: application/json`
-
-</td>
-</tr>
-<tr>
-<td>Body</td>
-<td>
-
-```json
-{
-  "errorCode": "string",
-  "message": "string"
-}
-```
-
-</td>
-</tr>
-</table>
-</details>
-
-<details>
-<summary><b>403: The request is forbidden from being fulfilled.</b></summary>
 
 <table>
 <tr>
