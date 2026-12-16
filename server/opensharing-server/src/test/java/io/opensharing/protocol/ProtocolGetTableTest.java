@@ -27,7 +27,9 @@ class ProtocolGetTableTest extends ProtocolApiSupport {
     assertEquals("get-table", table.path("share").asText());
     assertFalse(table.path("shareId").asText().isEmpty());
     assertEquals("main.sales.orders", table.path("id").asText());
-    assertEquals("delta", table.path("format").asText());
+    // Its format is a list, as in List Tables.
+    assertEquals(1, table.path("format").size());
+    assertEquals("delta", table.path("format").path(0).asText());
     assertTrue(table.path("location").isMissingNode());
   }
 
@@ -42,7 +44,8 @@ class ProtocolGetTableTest extends ProtocolApiSupport {
     // Get Table reports its format as iceberg.
     Response got = server.get(PROTOCOL + "/shares/get-iceberg/schemas/lake/tables/trips", bearer);
     assertEquals(200, got.status());
-    assertEquals("iceberg", got.body().path("format").asText());
+    assertEquals(1, got.body().path("format").size());
+    assertEquals("iceberg", got.body().path("format").path(0).asText());
   }
 
   @Test
