@@ -16,6 +16,7 @@ import io.opensharing.catalog.ResolvedAsset;
 import io.opensharing.catalog.StorageCredentials;
 import io.opensharing.catalog.TableProperties;
 import io.opensharing.exception.CatalogException;
+import io.opensharing.http.ApiException;
 import io.opensharing.recipient.RecipientPrincipal;
 import io.opensharing.share.ShareEntity;
 import java.time.Instant;
@@ -78,6 +79,50 @@ class ProtocolIcebergTablesTest {
     assertEquals(
         List.of("s3://bucket/t/", "s3://bucket/", "gs://other/", "gs://another/"),
         result.stream().map(IcebergStorageCredential::prefix).toList());
+  }
+
+  @Test
+  void loadTableReportsATableTheShareRecordedAsAnotherFormatAsMissing() {
+    // The share recorded the table as Delta, though the catalog may report it as Iceberg since.
+    SharedDataObjectEntity shared = new SharedDataObjectEntity();
+    shared.setType(AssetType.TABLE);
+    shared.setSourceFormat(DataSourceFormat.DELTA);
+    ProtocolShares shares =
+        new ProtocolShares(null, null) {
+          @Override
+          public ShareEntity requireGranted(RecipientPrincipal recipient, String shareName) {
+            return new ShareEntity();
+          }
+        };
+    SharedDataObjectStore objects =
+        new SharedDataObjectStore(null) {
+          @Override
+          public Optional<SharedDataObjectEntity> findByAlias(
+              ShareEntity share, AssetType type, String schema, String table) {
+            return Optional.of(shared);
+          }
+        };
+    // The catalog isn't asked for the table, or for credentials to read it.
+    ProtocolTables tables =
+        new ProtocolTables(null, null, null, null, null, null, null) {
+          @Override
+          public ResolvedAsset resolveTable(
+              ShareEntity share, String schemaAlias, String tableAlias, ResolveOptions options) {
+            throw new AssertionError("loadTable called the catalog");
+          }
+        };
+    ProtocolIcebergTables icebergTables = new ProtocolIcebergTables(shares, objects, tables);
+    // Not found, as loadCredentials, which serves the refresh endpoint, reports it.
+    ApiException missing =
+        assertThrows(
+            ApiException.class,
+            () -> icebergTables.loadTable(null, "share", "lake", "trips", true));
+    assertEquals(404, missing.getStatus());
+    ApiException noCredentials =
+        assertThrows(
+            ApiException.class,
+            () -> icebergTables.loadCredentials(null, "share", "lake", "trips"));
+    assertEquals(404, noCredentials.getStatus());
   }
 
   @Test
@@ -323,6 +368,18 @@ class ProtocolIcebergTablesTest {
             return new ShareEntity();
           }
         };
+    // The share recorded the table as Iceberg.
+    SharedDataObjectEntity shared = new SharedDataObjectEntity();
+    shared.setType(AssetType.TABLE);
+    shared.setSourceFormat(DataSourceFormat.ICEBERG);
+    SharedDataObjectStore objects =
+        new SharedDataObjectStore(null) {
+          @Override
+          public Optional<SharedDataObjectEntity> findByAlias(
+              ShareEntity share, AssetType type, String schema, String table) {
+            return Optional.of(shared);
+          }
+        };
     ProtocolTables tables =
         new ProtocolTables(null, null, null, null, null, null, null) {
           @Override
@@ -331,6 +388,6 @@ class ProtocolIcebergTablesTest {
             return resolved;
           }
         };
-    return new ProtocolIcebergTables(shares, null, tables);
+    return new ProtocolIcebergTables(shares, objects, tables);
   }
 }
