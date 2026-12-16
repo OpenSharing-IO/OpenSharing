@@ -84,18 +84,36 @@ class IcebergLoadTableRefreshTest {
     assertFalse(twoGcs.config().containsKey("gcs.oauth2.refresh-credentials-endpoint"));
   }
 
-  /** Iceberg's ADLS refresher accepts one credential per storage account. */
+  /** Iceberg's ADLS refresher needs one credential per storage account, matched by host. */
   @Test
   void legacyConfigAdvertisesTheAdlsRefresherForOneCredentialPerAccount() {
     IcebergStorageCredential root = azure("abfss://data@root.dfs.core.windows.net/table/");
-    // Credentials for two accounts can be refreshed.
-    LoadTableResponse twoAccounts =
-        load(List.of(root, azure("abfss://data@aux.dfs.core.windows.net/files/")));
-    assertEquals(PATH, twoAccounts.config().get("adls.refresh-credentials-endpoint"));
-    // Two credentials for one account, in any case, cannot.
-    LoadTableResponse oneAccount =
-        load(List.of(root, azure("abfss://logs@ROOT.dfs.core.windows.net/")));
-    assertFalse(oneAccount.config().containsKey("adls.refresh-credentials-endpoint"));
+    // The refresher picks an account's credential as the one whose prefix contains the account's
+    // host, so it can refresh next to another account, even one whose name contains this one's,
+    for (IcebergStorageCredential other :
+        List.of(
+            azure("abfss://data@aux.dfs.core.windows.net/files/"),
+            azure("abfss://data@root2.dfs.core.windows.net/x/"),
+            // the account under its Blob host, a container named after the account,
+            azure("abfss://logs@root.blob.core.windows.net/"),
+            azure("abfss://root@other.dfs.core.windows.net/x/"),
+            // or a credential of another storage named after the account.
+            new IcebergStorageCredential(
+                "s3://root-lake/x/",
+                Map.of("s3.session-token", "token", "s3.session-token-expires-at-ms", "1")))) {
+      LoadTableResponse distinct = load(List.of(root, other));
+      assertEquals(
+          PATH, distinct.config().get("adls.refresh-credentials-endpoint"), other.prefix());
+    }
+    // None is advertised when another prefix contains the host: two containers of one account,
+    // or another account whose host ends with this one's.
+    for (String other :
+        List.of(
+            "abfss://logs@root.dfs.core.windows.net/",
+            "abfss://data@aroot.dfs.core.windows.net/x/")) {
+      LoadTableResponse ambiguous = load(List.of(root, azure(other)));
+      assertFalse(ambiguous.config().containsKey("adls.refresh-credentials-endpoint"), other);
+    }
   }
 
   /** An expiring Azure credential for the account host in {@code prefix}. */
