@@ -74,6 +74,14 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual("failure", decision["state"])
         self.assertIn("sensitive paths", " ".join(decision["reasons"]))
 
+    def test_blocks_review_rule_path(self):
+        # The rules choose which files the review reads, so a change to them needs a human.
+        decision = MODULE.classify(
+            complete_result(), BASE, HEAD, [".opencodereview/rule.json"]
+        )
+        self.assertEqual("failure", decision["state"])
+        self.assertIn("sensitive paths", " ".join(decision["reasons"]))
+
     def test_blocks_protocol_and_schema_paths(self):
         core = "server/opensharing-server-core/src/main/java/io/opensharing"
         for path in (
