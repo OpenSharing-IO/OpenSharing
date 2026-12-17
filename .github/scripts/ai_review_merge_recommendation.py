@@ -13,6 +13,7 @@ BLOCKING_SEVERITIES = {"medium", "high", "critical"}
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 SENSITIVE_PATH_PATTERNS = (
     re.compile(r"^\.github(?:/|$)", re.IGNORECASE),
+    re.compile(r"^\.opencodereview(?:/|$)", re.IGNORECASE),
     re.compile(r"^spec(?:/|$)", re.IGNORECASE),
     re.compile(r"(?:^|/)(?:security\.md|codeowners)$", re.IGNORECASE),
     re.compile(r"(?:auth|credential|security|token|signer)", re.IGNORECASE),
