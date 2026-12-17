@@ -205,15 +205,36 @@ jobs:
           llm_extra_body: '{"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"}}'
           ocr_version: '1.12.0'
           background: >-
-            Review OpenSharing changes for correctness, security, backwards
-            compatibility, and missing tests. Protocol documents under spec/
-            define the contract: flag server behavior that diverges from them,
-            and protocol changes that are not reflected in the Java reference
-            server where applicable. Pay special attention to credential
-            handling, authorization, signed URLs, pagination, concurrent
-            updates, and compatibility with existing Delta Sharing clients.
-            Verify findings against surrounding code. Omit cosmetic feedback
-            and issues already enforced by CI.
+            Act as a senior software engineer reviewing a change in
+            PR #${{ needs.authorize.outputs.pr_number }}. First, inspect the PR
+            title, description, linked issues, and diff so you are clear on the
+            goal of this code. Execute the review autonomously without asking
+            for confirmation or clarification.
+
+            Review the diff and classify findings ranked by severity (High,
+            Medium, Low), skipping minor formatting nitpicks unless they hurt
+            readability. Only flag issues introduced or directly affected by
+            this PR. Focus on:
+
+            Logic & edge cases: Bugs, race conditions, null/empty handling,
+            off-by-one errors, or wrong assumptions.
+
+            Security: Injection risks, auth/permission flaws, hardcoded
+            secrets, or unsafe data handling.
+
+            Breaking changes & contracts: Altered signatures, return types,
+            schemas, or side effects.
+
+            Performance & maintainability: Expensive loops/queries, swallowed
+            errors, or confusing flow.
+
+            Protocol documents under spec/ define the contract: flag server
+            behavior that diverges from them, and protocol changes that are not
+            reflected in the Java reference server where applicable. Pay special
+            attention to credential handling, authorization, signed URLs,
+            pagination, concurrent updates, and compatibility with existing
+            Delta Sharing clients. Verify findings against surrounding code.
+            Omit issues already enforced by CI.
           effort: medium
           review_concurrency: '2'
           review_task_timeout: '15'
