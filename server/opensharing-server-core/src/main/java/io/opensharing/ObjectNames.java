@@ -60,6 +60,10 @@ public final class ObjectNames {
         throw new IllegalArgumentException(what + " must not contain a period");
       }
     }
+    // A URL path segment of only . or .. is removed or rejected, so no route could name it.
+    if (name.equals(".") || name.equals("..")) {
+      throw new IllegalArgumentException(what + " must not be '.' or '..'");
+    }
     return name;
   }
 }
