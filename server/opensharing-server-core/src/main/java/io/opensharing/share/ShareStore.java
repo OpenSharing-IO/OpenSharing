@@ -152,11 +152,18 @@ public class ShareStore {
   }
 
   private static Optional<ShareEntity> find(EntityManager em, String name, LockModeType lock) {
-    return em.createQuery("select s from ShareEntity s where s.name = :name", ShareEntity.class)
-        .setParameter("name", ObjectNames.normalize(name))
-        .setLockMode(lock)
-        .getResultStream()
-        .findFirst();
+    Optional<ShareEntity> share =
+        em.createQuery("select s from ShareEntity s where s.name = :name", ShareEntity.class)
+            .setParameter("name", ObjectNames.normalize(name))
+            .setLockMode(lock)
+            .getResultStream()
+            .findFirst();
+    if (lock != LockModeType.NONE) {
+      // A host may run several calls in one transaction. The query returns a share that an earlier
+      // call read as it was read then, so the share is read again under the lock.
+      share.ifPresent(locked -> em.refresh(locked, lock));
+    }
+    return share;
   }
 
   private static ShareEntity getOrThrow(EntityManager em, String name, LockModeType lock) {

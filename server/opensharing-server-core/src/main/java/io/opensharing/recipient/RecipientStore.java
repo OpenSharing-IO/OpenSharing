@@ -244,12 +244,19 @@ public class RecipientStore {
   }
 
   private static Optional<RecipientEntity> find(EntityManager em, String name, LockModeType lock) {
-    return em.createQuery(
-            "select r from RecipientEntity r where r.name = :name", RecipientEntity.class)
-        .setParameter("name", ObjectNames.normalize(name))
-        .setLockMode(lock)
-        .getResultStream()
-        .findFirst();
+    Optional<RecipientEntity> recipient =
+        em.createQuery(
+                "select r from RecipientEntity r where r.name = :name", RecipientEntity.class)
+            .setParameter("name", ObjectNames.normalize(name))
+            .setLockMode(lock)
+            .getResultStream()
+            .findFirst();
+    if (lock != LockModeType.NONE) {
+      // A host may run several calls in one transaction. The query returns a recipient that an
+      // earlier call read as it was read then, so the recipient is read again under the lock.
+      recipient.ifPresent(locked -> em.refresh(locked, lock));
+    }
+    return recipient;
   }
 
   private static RecipientEntity getOrThrow(EntityManager em, String name, LockModeType lock) {
