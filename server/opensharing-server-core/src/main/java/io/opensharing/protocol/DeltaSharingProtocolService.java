@@ -115,6 +115,7 @@ public final class DeltaSharingProtocolService {
       @Param String share,
       @Param String schema,
       @Param String table,
+      @Header(DeltaSharingCapabilities.HEADER) @Nullable String capabilities,
       AggregatedHttpRequest request)
       throws JsonProcessingException {
     String body = request.contentUtf8();
@@ -127,7 +128,8 @@ public final class DeltaSharingProtocolService {
         ObjectNames.normalize(share),
         ObjectNames.normalize(schema),
         ObjectNames.normalize(table),
-        options);
+        options,
+        capabilities);
   }
 
   /**
