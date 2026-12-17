@@ -710,7 +710,7 @@ Note: `format` is optional and lists the formats the table can be read in: `delt
 
 `POST {prefix}/shares/{share}/schemas/{schema}/tables/{table}/temporary-table-credentials` returns temporary credentials to read a Delta table's root directory, or one of its auxiliary locations, directly from cloud storage. It is the Delta Sharing Protocol's [Generate Temporary Table Credential](https://github.com/delta-io/delta-sharing/blob/main/PROTOCOL.md#generate-temporary-table-credential), for tables whose `accessModes` include `dir`. A `location` other than the table's root or one of its `auxiliaryLocations` is rejected with 400.
 
-Besides the credential types of the Delta Sharing Protocol, the response may carry `r2Credentials`, and `awsTempCredentials` may carry `s3Endpoint`, `s3Region` and `s3PathStyleAccess` for S3-compatible storage; these are defined in [CREDENTIALS.md](CREDENTIALS.md) and proposed for the Delta Sharing Protocol in [delta-io/delta-sharing#1092](https://github.com/delta-io/delta-sharing/pull/1092).
+Besides the credential types of the Delta Sharing Protocol, the response may carry `r2Credentials`, and `awsTempCredentials` may carry `s3Endpoint`, `s3Region` and `s3PathStyleAccess` for S3-compatible storage; these are defined in [CREDENTIALS.md](CREDENTIALS.md).
 
 ## Access Iceberg Tables
 OpenSharing provides an implementation of the Iceberg REST catalog API specification. Refer to the [Iceberg REST API spec](https://github.com/apache/iceberg/blob/main/open-api/rest-catalog-open-api.yaml) for details on using this REST API.
