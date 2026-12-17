@@ -68,7 +68,8 @@ public class ProtocolIcebergTables {
    * The current metadata of an Iceberg table of the share, and read credentials for its location
    * when {@code withCredentials}, as the catalog reports them to the share's owner in one {@code
    * resolveAsset} call. A table of another format is reported as missing, since the Iceberg catalog
-   * has no such table.
+   * has no such table: one the share didn't record as Iceberg, without calling the catalog, and one
+   * the catalog no longer reports as Iceberg.
    */
   public IcebergTable loadTable(
       RecipientPrincipal recipient,
@@ -77,6 +78,9 @@ public class ProtocolIcebergTables {
       String tableAlias,
       boolean withCredentials) {
     ShareEntity share = protocolShares.requireGranted(recipient, shareName);
+    // The recorded format decides, as for loadCredentials, which serves the refresh endpoint this
+    // table's response advertises, and for the listing.
+    requireSharedIcebergTable(share, schemaAlias, tableAlias);
     ResolvedAsset table =
         protocolTables.resolveTable(
             share,
