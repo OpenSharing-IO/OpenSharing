@@ -82,6 +82,28 @@ class StorageLocationsTest {
         StorageLocations.credentialCovers("r2://bucket@b.r2.cloudflarestorage.com/t/", accountA));
     // An s3:// prefix, as Iceberg addresses R2, names no account and covers by bucket and key.
     assertTrue(StorageLocations.credentialCovers("s3://bucket/t/", accountA));
+    // But an R2 prefix doesn't cover an S3 table's location of the same bucket and key.
+    assertFalse(
+        StorageLocations.credentialCovers(
+            "r2://bucket@a.r2.cloudflarestorage.com/t/", "s3://bucket/t/x/"));
+  }
+
+  @Test
+  void icebergPathsUnderAnR2LocationAreInItsOwnAccount() {
+    String root = "r2://bucket@a.r2.cloudflarestorage.com/t/";
+    // Iceberg writes an R2 table's metadata at s3:// paths, which name no account.
+    assertTrue(StorageLocations.icebergCovers(root, "s3://bucket/t/metadata/v1.json"));
+    assertTrue(
+        StorageLocations.icebergCovers(
+            root, "r2://bucket@a.r2.cloudflarestorage.com/t/metadata/v1.json"));
+    // A path in another account's bucket of the same name is not under the table's location.
+    assertFalse(
+        StorageLocations.icebergCovers(
+            root, "r2://bucket@b.r2.cloudflarestorage.com/t/metadata/v1.json"));
+    // Nor is an R2 path under an S3 table's location of the same bucket and key.
+    assertFalse(
+        StorageLocations.icebergCovers(
+            "s3://bucket/t/", "r2://bucket@a.r2.cloudflarestorage.com/t/metadata/v1.json"));
   }
 
   @Test
@@ -102,6 +124,13 @@ class StorageLocationsTest {
     assertEquals(-1, StorageLocations.rootCredential(prefixes, "s3://bucket/old/", true));
     // For a current root, such as loadTable's, the bucket-wide credential covers it.
     assertEquals(1, StorageLocations.rootCredential(prefixes, "s3://bucket/old/", false));
+    // An R2 bucket-wide credential still sees a table moved to a prefix vended in s3:// form.
+    assertEquals(
+        -1,
+        StorageLocations.rootCredential(
+            List.of("r2://bucket@a.r2.cloudflarestorage.com/", "s3://bucket/new/"),
+            "r2://bucket@a.r2.cloudflarestorage.com/old/",
+            true));
     // R2 accounts count: another account's bucket of the same name covers nothing.
     assertEquals(
         -1,
