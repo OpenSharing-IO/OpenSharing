@@ -12,7 +12,9 @@ import java.util.Map;
  * @param dataSourceFormat the table's format, such as Delta or Iceberg
  * @param metadataLocation where an Iceberg table's current metadata JSON is, which changes with
  *     every commit; null for other formats
- * @param metadata the metadata JSON at {@code metadataLocation}, unmodified; null for other formats
+ * @param metadata the metadata JSON at {@code metadataLocation}, unmodified, or without the
+ *     snapshots that no branch or tag refers to when {@link
+ *     ResolveOptions#referencedSnapshotsOnly()} allows that; null for other formats
  * @param readCredentials credentials to read an Iceberg table's storage location; empty unless
  *     requested
  * @param attributes other attributes the catalog returns, such as the table type

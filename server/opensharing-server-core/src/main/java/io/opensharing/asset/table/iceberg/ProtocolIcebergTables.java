@@ -68,10 +68,10 @@ public class ProtocolIcebergTables {
    * The current metadata of an Iceberg table of the share, and read credentials for its location
    * when {@code withCredentials}, as the catalog reports them to the share's owner in one {@code
    * resolveAsset} call. With {@code referencedSnapshotsOnly} the metadata lists only the snapshots
-   * a branch or tag refers to, and the others that the catalog returned are left out. A table of
-   * another format is reported as missing, since the Iceberg catalog has no such table: one the
-   * share didn't record as Iceberg, without calling the catalog, and one the catalog no longer
-   * reports as Iceberg.
+   * a branch or tag refers to: the catalog is asked for no more, and what it returns beyond that is
+   * left out here. A table of another format is reported as missing, since the Iceberg catalog has
+   * no such table: one the share didn't record as Iceberg, without calling the catalog, and one the
+   * catalog no longer reports as Iceberg.
    */
   public IcebergTable loadTable(
       RecipientPrincipal recipient,
@@ -89,7 +89,7 @@ public class ProtocolIcebergTables {
             share,
             schemaAlias,
             tableAlias,
-            withCredentials ? ResolveOptions.WITH_READ_CREDENTIALS : ResolveOptions.DEFAULT);
+            new ResolveOptions(withCredentials, referencedSnapshotsOnly));
     if (!(table.additionalProperties() instanceof TableProperties properties)
         || properties.dataSourceFormat() != DataSourceFormat.ICEBERG) {
       throw ApiException.notFound(
@@ -123,7 +123,7 @@ public class ProtocolIcebergTables {
             withCredentials
                 ? requireCredentialsCoveringRoot(table, properties.readCredentials(), root)
                 : List.of());
-    // The catalog returns the metadata whole.
+    // A catalog may return the metadata whole whatever it was asked for.
     return referencedSnapshotsOnly ? loaded.withReferencedSnapshotsOnly() : loaded;
   }
 
