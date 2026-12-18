@@ -56,6 +56,11 @@ public final class IcebergRestCatalogService {
 
   private static final String VENDED_CREDENTIALS = "vended-credentials";
 
+  /** The values of loadTable's {@code snapshots} parameter. */
+  private static final String SNAPSHOTS_ALL = "all";
+
+  private static final String SNAPSHOTS_REFS = "refs";
+
   private final ProtocolShares shares;
   private final ProtocolSchemas schemas;
   private final ProtocolIcebergTables catalog;
@@ -177,7 +182,9 @@ public final class IcebergRestCatalogService {
   /**
    * {@code GET /v1/shares/{share}/namespaces/{namespace}/tables/{table}}: an Iceberg table's
    * current metadata, and read credentials for its location when the client asks for them with
-   * {@code X-Iceberg-Access-Delegation: vended-credentials}, as the Iceberg REST spec defines.
+   * {@code X-Iceberg-Access-Delegation: vended-credentials}, as the Iceberg REST spec defines. As
+   * it also defines, the metadata lists every snapshot of the table unless the client asks with
+   * {@code snapshots=refs} for only those a branch or tag refers to.
    */
   @Get("/v1/shares/{share}/namespaces/{namespace}/tables/{table}")
   public LoadTableResponse loadTable(
@@ -185,7 +192,9 @@ public final class IcebergRestCatalogService {
       @Param String share,
       @Param String namespace,
       @Param String table,
+      @Param @Nullable String snapshots,
       @Header(ACCESS_DELEGATION) @Nullable String accessDelegation) {
+    boolean referencedSnapshotsOnly = requestsReferencedSnapshotsOnly(snapshots);
     boolean withCredentials = requestsVendedCredentials(accessDelegation);
     IcebergTable loaded =
         asNoSuchTable(
@@ -196,7 +205,7 @@ public final class IcebergRestCatalogService {
                     ObjectNames.normalize(namespace),
                     ObjectNames.normalize(table),
                     withCredentials,
-                    false));
+                    referencedSnapshotsOnly));
     if (!withCredentials) {
       return new LoadTableResponse(loaded.metadataLocation(), loaded.metadata(), null, null);
     }
@@ -222,6 +231,21 @@ public final class IcebergRestCatalogService {
    */
   static String prefix(String shareName) {
     return "shares" + StorageLocations.encodePath(shareName);
+  }
+
+  /**
+   * Whether the client asked for only the snapshots a branch or tag refers to, with {@code refs},
+   * and not for all of them, with {@code all} or no value. The Iceberg REST spec allows no other
+   * value.
+   */
+  private static boolean requestsReferencedSnapshotsOnly(String snapshots) {
+    if (snapshots == null || snapshots.equals(SNAPSHOTS_ALL)) {
+      return false;
+    }
+    if (snapshots.equals(SNAPSHOTS_REFS)) {
+      return true;
+    }
+    throw IcebergException.badRequest("the snapshots parameter must be 'all' or 'refs'");
   }
 
   /** Whether the client's comma-separated access delegation mechanisms include vended ones. */

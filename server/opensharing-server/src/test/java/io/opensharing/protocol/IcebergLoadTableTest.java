@@ -12,6 +12,8 @@ import com.linecorp.armeria.common.HttpMethod;
 import io.opensharing.TestServer.Response;
 import java.net.URI;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -26,6 +28,7 @@ class IcebergLoadTableTest extends LocalIcebergTableSupport {
     addObject("iceberg-load", "TABLE", "main.lake.astray", "lake.astray");
     addObject("iceberg-load", "TABLE", "main.lake.unpointed", "lake.unpointed");
     addObject("iceberg-load", "TABLE", "main.lake.respelled", "lake.respelled");
+    addObject("iceberg-load", "TABLE", "main.lake.history", "lake.history");
     addObject("iceberg-load", "TABLE", "main.sales.orders", "lake.orders");
     bearer = createAndActivateRecipient("iceberg-load-partner");
     grant("iceberg-load", "iceberg-load-partner");
@@ -80,6 +83,35 @@ class IcebergLoadTableTest extends LocalIcebergTableSupport {
     // The header is a comma-separated list, in any case.
     Response loaded = load(table("lake", "trips"), "remote-signing, Vended-Credentials");
     assertEquals(1, loaded.body().path("storage-credentials").size());
+  }
+
+  /** As the Iceberg REST spec defines, the client chooses which snapshots the metadata lists. */
+  @Test
+  void listsOnlyTheSnapshotsOfBranchesAndTagsWhenTheClientAsksForRefs() {
+    // Without the parameter, and with snapshots=all, the metadata lists every snapshot.
+    for (String all : new String[] {"", "?snapshots=all"}) {
+      Response loaded = server.get(table("lake", "history") + all, bearer);
+      assertEquals(200, loaded.status());
+      assertEquals(file(HISTORY_METADATA), loaded.body().path("metadata-location").asText());
+      assertEquals(List.of(1L, 2L, 3L), snapshotIds(loaded, "snapshots"));
+    }
+
+    // With snapshots=refs it lists only the main branch's snapshot and the tagged one.
+    Response refs = load(table("lake", "history") + "?snapshots=refs", "vended-credentials");
+    assertEquals(200, refs.status());
+    assertEquals(file(HISTORY_METADATA), refs.body().path("metadata-location").asText());
+    assertEquals(List.of(1L, 3L), snapshotIds(refs, "snapshots"));
+    // The rest of the metadata is unchanged: the snapshot log still names all three.
+    assertEquals(List.of(1L, 2L, 3L), snapshotIds(refs, "snapshot-log"));
+    assertEquals(3, refs.body().path("metadata").path("current-snapshot-id").asLong());
+    assertEquals(1, refs.body().path("storage-credentials").size());
+
+    // Any other value is a bad request.
+    Response rejected = server.get(table("lake", "history") + "?snapshots=none", bearer);
+    assertIcebergError(rejected, 400, "BadRequestException");
+    assertEquals(
+        "the snapshots parameter must be 'all' or 'refs'",
+        rejected.body().path("error").path("message").asText());
   }
 
   /** A table root and its metadata may spell the same local directory as different URIs. */
@@ -145,5 +177,16 @@ class IcebergLoadTableTest extends LocalIcebergTableSupport {
 
   private static String table(String namespace, String table) {
     return ICEBERG + "/v1/shares/iceberg-load/namespaces/" + namespace + "/tables/" + table;
+  }
+
+  /** The snapshot ids of the entries of the loaded metadata's array {@code field}, in order. */
+  private static List<Long> snapshotIds(Response loaded, String field) {
+    List<Long> ids = new ArrayList<>();
+    loaded
+        .body()
+        .path("metadata")
+        .path(field)
+        .forEach(entry -> ids.add(entry.path("snapshot-id").asLong()));
+    return ids;
   }
 }
