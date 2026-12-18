@@ -152,7 +152,8 @@ class IcebergLoadTableRefreshTest {
               String share,
               String schema,
               String table,
-              boolean withCredentials) {
+              boolean withCredentials,
+              boolean referencedSnapshotsOnly) {
             return new IcebergTable(
                 "s3://bucket/table/metadata.json",
                 JsonNodeFactory.instance.objectNode(),

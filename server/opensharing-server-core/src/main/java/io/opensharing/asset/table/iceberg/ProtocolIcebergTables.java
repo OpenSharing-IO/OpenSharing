@@ -67,16 +67,19 @@ public class ProtocolIcebergTables {
   /**
    * The current metadata of an Iceberg table of the share, and read credentials for its location
    * when {@code withCredentials}, as the catalog reports them to the share's owner in one {@code
-   * resolveAsset} call. A table of another format is reported as missing, since the Iceberg catalog
-   * has no such table: one the share didn't record as Iceberg, without calling the catalog, and one
-   * the catalog no longer reports as Iceberg.
+   * resolveAsset} call. With {@code referencedSnapshotsOnly} the metadata lists only the snapshots
+   * a branch or tag refers to, and the others that the catalog returned are left out. A table of
+   * another format is reported as missing, since the Iceberg catalog has no such table: one the
+   * share didn't record as Iceberg, without calling the catalog, and one the catalog no longer
+   * reports as Iceberg.
    */
   public IcebergTable loadTable(
       RecipientPrincipal recipient,
       String shareName,
       String schemaAlias,
       String tableAlias,
-      boolean withCredentials) {
+      boolean withCredentials,
+      boolean referencedSnapshotsOnly) {
     ShareEntity share = protocolShares.requireGranted(recipient, shareName);
     // The recorded format decides, as for loadCredentials, which serves the refresh endpoint this
     // table's response advertises, and for the listing.
@@ -113,12 +116,15 @@ public class ProtocolIcebergTables {
               + root
               + "'");
     }
-    return new IcebergTable(
-        metadataLocation,
-        parseMetadataJson(table, properties.metadata()),
-        withCredentials
-            ? requireCredentialsCoveringRoot(table, properties.readCredentials(), root)
-            : List.of());
+    IcebergTable loaded =
+        new IcebergTable(
+            metadataLocation,
+            parseMetadataJson(table, properties.metadata()),
+            withCredentials
+                ? requireCredentialsCoveringRoot(table, properties.readCredentials(), root)
+                : List.of());
+    // The catalog returns the metadata whole.
+    return referencedSnapshotsOnly ? loaded.withReferencedSnapshotsOnly() : loaded;
   }
 
   /**
