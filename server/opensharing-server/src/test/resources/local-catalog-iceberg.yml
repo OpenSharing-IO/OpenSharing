@@ -43,3 +43,7 @@ assets:
     storageLocation: ${tables}vanishing/
     format: iceberg
     metadataLocation: ${tables}vanishing/metadata/00001.metadata.json
+  - identifier: main.lake.history
+    storageLocation: ${tables}history/
+    format: iceberg
+    metadataLocation: ${tables}history/metadata/00003.metadata.json

@@ -166,6 +166,6 @@ class IcebergLoadTableRefreshTest {
     ctx.setAttr(
         AttributeKey.valueOf(RecipientTokenDecorator.class, "recipient"),
         new RecipientPrincipal(UUID.randomUUID()));
-    return service.loadTable(ctx, "share", "lake", "trips", "vended-credentials");
+    return service.loadTable(ctx, "share", "lake", "trips", null, "vended-credentials");
   }
 }
