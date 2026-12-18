@@ -5,7 +5,6 @@ A table can be of different formats, both [Delta Lake](https://delta.io/) tables
     - [List Tables in a Schema](#list-tables-in-a-schema)
     - [List all Tables in a Share](#list-all-tables-in-a-share)
     - [Get Table](#get-table)
-    - [Generate Temporary Table Credential](#generate-temporary-table-credential)
 - [Access Iceberg Tables](#access-iceberg-tables)
 - [Access Delta Tables](#access-delta-tables)
 
@@ -80,7 +79,7 @@ Note: `auxiliaryLocations` is optional and lists extra storage locations for tab
 
 Note: `format` is optional and lists the formats the table can be read in: `delta`, `iceberg`, or both. It tells the client which set of APIs to read each table with, without calling Get Table for every table.
 
-Note: `accessModes` represents the supported access modes for the table. This can be `url`, `dir`, or both. If `url` is present, the [QueryTable](https://github.com/delta-io/delta-sharing/blob/main/PROTOCOL.md#read-data-from-a-table) API should be implemented for the table; it serves files from the delta log, so it requires the `delta` format. If `dir` is present, the client reads the table's files directly with temporary credentials from the API of its format: [GenerateTemporaryTableCredential](#generate-temporary-table-credential) for `delta`, and the [Iceberg REST catalog](#access-iceberg-tables)'s `loadTable` vended credentials and `loadCredentials` for `iceberg`. If this field is not present, the client will assume that the server only supports url based access. So a table whose only format is `iceberg` has `accessModes` `["dir"]`.
+Note: `accessModes` represents the supported access modes for the table. This can be `url`, `dir`, or both. If `url` is present, the [QueryTable](#read-data-from-a-table) API should be implemented for the table; it serves files from the delta log, so it requires the `delta` format. If `dir` is present, the client reads the table's files directly with temporary credentials from the API of its format: [GenerateTemporaryTableCredential](#generate-temporary-table-credential) for `delta`, and the [Iceberg REST catalog](#access-iceberg-tables)'s `loadTable` vended credentials and `loadCredentials` for `iceberg`. If this field is not present, the client will assume that the server only supports url based access. So a table whose only format is `iceberg` has `accessModes` `["dir"]`.
 
 Note: the `nextPageToken` field may be an empty string or missing when there are no additional results. The client must handle both cases.
 </td>
@@ -335,7 +334,7 @@ Note: `auxiliaryLocations` is optional and lists extra storage locations for tab
 
 Note: `format` is optional and lists the formats the table can be read in: `delta`, `iceberg`, or both. It tells the client which set of APIs to read each table with, without calling Get Table for every table.
 
-Note: `accessModes` represents the supported access modes for the table. This can be `url`, `dir`, or both. If `url` is present, the [QueryTable](https://github.com/delta-io/delta-sharing/blob/main/PROTOCOL.md#read-data-from-a-table) API should be implemented for the table; it serves files from the delta log, so it requires the `delta` format. If `dir` is present, the client reads the table's files directly with temporary credentials from the API of its format: [GenerateTemporaryTableCredential](#generate-temporary-table-credential) for `delta`, and the [Iceberg REST catalog](#access-iceberg-tables)'s `loadTable` vended credentials and `loadCredentials` for `iceberg`. If this field is not present, the client will assume that the server only supports url based access. So a table whose only format is `iceberg` has `accessModes` `["dir"]`.
+Note: `accessModes` represents the supported access modes for the table. This can be `url`, `dir`, or both. If `url` is present, the [QueryTable](#read-data-from-a-table) API should be implemented for the table; it serves files from the delta log, so it requires the `delta` format. If `dir` is present, the client reads the table's files directly with temporary credentials from the API of its format: [GenerateTemporaryTableCredential](#generate-temporary-table-credential) for `delta`, and the [Iceberg REST catalog](#access-iceberg-tables)'s `loadTable` vended credentials and `loadCredentials` for `iceberg`. If this field is not present, the client will assume that the server only supports url based access. So a table whose only format is `iceberg` has `accessModes` `["dir"]`.
 
 Note: the `nextPageToken` field may be an empty string or missing when there are no additional results. The client must handle both cases.
 </td>
@@ -705,12 +704,6 @@ Note: `format` is optional and lists the formats the table can be read in: `delt
 </tr>
 </table>
 </details>
-
-### Generate Temporary Table Credential
-
-`POST {prefix}/shares/{share}/schemas/{schema}/tables/{table}/temporary-table-credentials` returns temporary credentials to read a Delta table's root directory, or one of its auxiliary locations, directly from cloud storage. It is the Delta Sharing Protocol's [Generate Temporary Table Credential](https://github.com/delta-io/delta-sharing/blob/main/PROTOCOL.md#generate-temporary-table-credential), for tables whose `accessModes` include `dir`. A `location` other than the table's root or one of its `auxiliaryLocations` is rejected with 400.
-
-Besides the credential types of the Delta Sharing Protocol, the response may carry `r2Credentials`, and `awsTempCredentials` may carry `s3Endpoint`, `s3Region` and `s3PathStyleAccess` for S3-compatible storage; these are defined in [CREDENTIALS.md](CREDENTIALS.md). The server returns `s3Endpoint` only to a client whose `delta-sharing-capabilities` header sets `storagetypes=s3compatible`, and `r2Credentials` only with `storagetypes=r2`; for a table on such storage, other clients get 400 and fall back to URL access if `accessModes` contains `url`.
 
 ## Access Iceberg Tables
 OpenSharing provides an implementation of the Iceberg REST catalog API specification. Refer to the [Iceberg REST API spec](https://github.com/apache/iceberg/blob/main/open-api/rest-catalog-open-api.yaml) for details on using this REST API.
