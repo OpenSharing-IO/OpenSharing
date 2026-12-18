@@ -71,7 +71,8 @@ final class HadoopStorageConfiguration {
 
   /**
    * Temporary credentials when the catalog vends a session token, otherwise the key pair alone.
-   * Without a region, S3A falls back to the AWS SDK's default region resolution.
+   * Without a region, S3A falls back to the AWS SDK's default region resolution. An S3-compatible
+   * store is read at its endpoint, path-style if the catalog says so.
    */
   private static void configureS3(Configuration configuration, StorageCredentials credentials) {
     configuration.set("fs.s3a.access.key", credentials.require(StorageCredentials.ACCESS_KEY_ID));
@@ -87,6 +88,11 @@ final class HadoopStorageConfiguration {
     String region = credentials.credentials().get(StorageCredentials.REGION);
     if (region != null && !region.isBlank()) {
       configuration.set("fs.s3a.endpoint.region", region);
+    }
+    if (credentials.endpoint() != null) {
+      configuration.set("fs.s3a.endpoint", credentials.endpoint());
+      configuration.set(
+          "fs.s3a.path.style.access", String.valueOf(credentials.pathStyleAccess()));
     }
   }
 

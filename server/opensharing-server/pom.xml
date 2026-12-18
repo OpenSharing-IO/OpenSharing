@@ -52,6 +52,12 @@
       <artifactId>google-auth-library-oauth2-http</artifactId>
       <version>${google-auth.version}</version>
     </dependency>
+    <!-- The local catalog's STS mode mints scoped S3 credentials with AssumeRole. -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>sts</artifactId>
+      <version>${aws-sdk.version}</version>
+    </dependency>
 
     <dependency>
       <groupId>org.hibernate.orm</groupId>

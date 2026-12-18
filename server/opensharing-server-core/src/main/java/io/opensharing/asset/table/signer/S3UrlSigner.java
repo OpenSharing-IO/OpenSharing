@@ -49,6 +49,14 @@ final class S3UrlSigner implements UrlSigner {
       if (region != null && !region.isBlank()) {
         builder.region(Region.of(region));
       }
+      if (credentials.endpoint() != null) {
+        builder
+            .endpointOverride(URI.create(credentials.endpoint()))
+            .serviceConfiguration(
+                S3Configuration.builder()
+                    .pathStyleAccessEnabled(credentials.pathStyleAccess())
+                    .build());
+      }
     }
     S3Presigner presigner = builder.build();
     return new SigningSession() {

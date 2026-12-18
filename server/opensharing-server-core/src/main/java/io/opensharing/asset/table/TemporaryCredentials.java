@@ -13,7 +13,8 @@ import io.opensharing.exception.CatalogException;
  * <pre>{@code
  * {"location": "<storage location>",
  *  "awsTempCredentials": {"accessKeyId": "<key id>", "secretAccessKey": "<secret>",
- *                         "sessionToken": "<session token>"},
+ *                         "sessionToken": "<session token>", "s3Endpoint": "<endpoint>",
+ *                         "s3Region": "<region>"},
  *  "azureUserDelegationSas": {"sasToken": "<SAS token>"},
  *  "gcpOauthToken": {"oauthToken": "<OAuth token>"},
  *  "r2Credentials": {"accessKeyId": "<key id>", "secretAccessKey": "<secret>",
@@ -60,7 +61,10 @@ public record TemporaryCredentials(
               new AwsTempCredentials(
                   minted.require(StorageCredentials.ACCESS_KEY_ID),
                   minted.require(StorageCredentials.SECRET_ACCESS_KEY),
-                  minted.require(StorageCredentials.SESSION_TOKEN)),
+                  minted.require(StorageCredentials.SESSION_TOKEN),
+                  minted.endpoint(),
+                  minted.credentials().get(StorageCredentials.REGION),
+                  pathStyleAccess(minted)),
               null,
               null,
               null,
@@ -95,9 +99,26 @@ public record TemporaryCredentials(
     };
   }
 
-  /** The values are live cloud secrets and must never be logged. */
+  /** Required with an S3-compatible endpoint, which also needs a region; absent otherwise. */
+  private static Boolean pathStyleAccess(StorageCredentials minted) {
+    if (minted.endpoint() == null) {
+      return null;
+    }
+    minted.require(StorageCredentials.REGION);
+    return minted.pathStyleAccess();
+  }
+
+  /**
+   * The keys are live cloud secrets and must never be logged. {@code s3Endpoint} is set only for an
+   * S3-compatible store, and then {@code s3Region} and {@code s3PathStyleAccess} are set too.
+   */
   public record AwsTempCredentials(
-      String accessKeyId, String secretAccessKey, String sessionToken) {
+      String accessKeyId,
+      String secretAccessKey,
+      String sessionToken,
+      String s3Endpoint,
+      String s3Region,
+      Boolean s3PathStyleAccess) {
 
     @Override
     public String toString() {

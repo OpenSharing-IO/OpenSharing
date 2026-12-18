@@ -251,6 +251,27 @@ class IcebergStorageCredentialTest {
   }
 
   @Test
+  void mapsAnS3CompatibleEndpointAndAddressingStyle() {
+    IcebergStorageCredential credential =
+        IcebergStorageCredential.from(
+            new StorageCredentials(
+                "s3://bucket/table/",
+                CloudProvider.AWS,
+                Map.of(
+                    StorageCredentials.ACCESS_KEY_ID, "key",
+                    StorageCredentials.SECRET_ACCESS_KEY, "secret",
+                    StorageCredentials.SESSION_TOKEN, "session",
+                    StorageCredentials.REGION, "us-east-1",
+                    StorageCredentials.ENDPOINT, "http://minio.example.com:9000",
+                    StorageCredentials.PATH_STYLE_ACCESS, "false"),
+                EXPIRATION));
+
+    assertEquals("http://minio.example.com:9000", credential.config().get("s3.endpoint"));
+    assertEquals("false", credential.config().get("s3.path-style-access"));
+    assertEquals("us-east-1", credential.config().get("client.region"));
+  }
+
+  @Test
   void mapsR2CredentialsWithTheAccountsEndpoint() {
     // Map R2 credentials for an r2:// prefix.
     IcebergStorageCredential credential =

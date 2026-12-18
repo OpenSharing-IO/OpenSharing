@@ -67,6 +67,51 @@ class S3UrlSignerTest {
   }
 
   @Test
+  void signsS3CompatiblePathsPathStyleAtTheEndpoint() {
+    StorageCredentials credentials =
+        new StorageCredentials(
+            "s3://bucket/",
+            CloudProvider.AWS,
+            Map.of(
+                StorageCredentials.ACCESS_KEY_ID, "key",
+                StorageCredentials.SECRET_ACCESS_KEY, "secret",
+                StorageCredentials.SESSION_TOKEN, "session",
+                StorageCredentials.ENDPOINT, "http://minio.example.com:9000",
+                StorageCredentials.REGION, "us-east-1",
+                StorageCredentials.PATH_STYLE_ACCESS, "true"),
+            Instant.now().plus(Duration.ofHours(1)));
+
+    SignedUrl signed = sign("s3://bucket/table/part.parquet", credentials, Duration.ofMinutes(5));
+
+    assertTrue(
+        signed.url().startsWith("http://minio.example.com:9000/bucket/table/part.parquet?"),
+        signed.url());
+    assertTrue(signed.url().contains("X-Amz-Security-Token=session"));
+  }
+
+  @Test
+  void signsS3CompatiblePathsVirtualHostedAtTheEndpoint() {
+    StorageCredentials credentials =
+        new StorageCredentials(
+            "s3://bucket/",
+            CloudProvider.AWS,
+            Map.of(
+                StorageCredentials.ACCESS_KEY_ID, "key",
+                StorageCredentials.SECRET_ACCESS_KEY, "secret",
+                StorageCredentials.SESSION_TOKEN, "session",
+                StorageCredentials.ENDPOINT, "http://minio.example.com:9000",
+                StorageCredentials.REGION, "us-east-1",
+                StorageCredentials.PATH_STYLE_ACCESS, "false"),
+            Instant.now().plus(Duration.ofHours(1)));
+
+    SignedUrl signed = sign("s3://bucket/table/part.parquet", credentials, Duration.ofMinutes(5));
+
+    assertTrue(
+        signed.url().startsWith("http://bucket.minio.example.com:9000/table/part.parquet?"),
+        signed.url());
+  }
+
+  @Test
   void signsR2PathsAtTheAccountEndpoint() {
     StorageCredentials credentials =
         new StorageCredentials(

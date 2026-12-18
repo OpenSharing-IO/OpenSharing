@@ -152,13 +152,15 @@ public class ProtocolTables {
   /**
    * Read credentials for one table in the share that supports directory access, scoped to its root
    * or to the auxiliary location {@code request} names. The catalog vends them to the share owner.
+   * Credentials for S3-compatible storage or R2 need the matching {@code storagetypes} capability.
    */
   public TemporaryTableCredentialsResponse temporaryCredentials(
       RecipientPrincipal recipient,
       String shareName,
       String schemaAlias,
       String tableAlias,
-      TemporaryTableCredentialsRequest request) {
+      TemporaryTableCredentialsRequest request,
+      String capabilities) {
     ShareEntity share = protocolShares.requireGranted(recipient, shareName);
     ResolvedAsset catalogTable = findTable(share, schemaAlias, tableAlias).catalogTable();
     List<String> accessModes = TableAccessModes.forTable(catalogTable);
@@ -167,8 +169,10 @@ public class ProtocolTables {
           "table '" + schemaAlias + "." + tableAlias + "' does not support directory access");
     }
     String location = credentialLocation(catalogTable, request == null ? null : request.location());
-    return new TemporaryTableCredentialsResponse(
-        TemporaryCredentials.from(readCredentialCovering(share, catalogTable, location)));
+    TemporaryCredentials credentials =
+        TemporaryCredentials.from(readCredentialCovering(share, catalogTable, location));
+    DeltaSharingCapabilities.requireStorageType(capabilities, credentials);
+    return new TemporaryTableCredentialsResponse(credentials);
   }
 
   /**
