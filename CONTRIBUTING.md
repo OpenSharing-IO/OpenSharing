@@ -96,9 +96,19 @@ credential, token, signing, pagination, build, dependency, or container paths.
 Low-severity findings remain advisory. The recommendation also appears at the
 top of the AI review's summary comment.
 
-The recommendation is advisory, like the findings. The workflow never approves
-or requests changes on a PR, so it cannot satisfy the required review: every
-PR still needs a maintainer's approval, and the maintainer decides whether to
+When the status succeeds, and the PR's author and everyone who pushed to its
+branch have the maintain or admin role, the workflow can also approve the PR at
+that commit; GitHub counts that approval toward the required review, so such a
+PR can merge without a human review. It approves only if the repository allows
+GitHub Actions to approve pull requests, a ruleset of the base branch dismisses
+approvals on new pushes or requires the last push to be approved, and the PR has
+not changed since the review. A PR from a fork is not approved. The workflow
+withdraws its approval when a later review no longer recommends the PR. The
+repository setting applies to every workflow, including one on a collaborator's
+branch, not only to the AI review.
+
+For every other PR the recommendation is advisory, like the findings. The PR
+still needs a maintainer's approval, and the maintainer decides whether to
 follow the recommendation.
 
 ## Contribution guidelines

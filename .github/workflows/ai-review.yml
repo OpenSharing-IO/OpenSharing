@@ -7,9 +7,22 @@
 #   AI_REVIEW_MODEL   Model ID exposed by the gateway.
 # Optional repository variable:
 #   AI_REVIEW_ALLOWLIST  JSON array of GitHub logins allowed to trigger reviews.
+# Optional repository setting:
+#   "Allow GitHub Actions to create and approve pull requests" lets the workflow
+#   approve a pull request whose merge recommendation succeeds, when its author
+#   and everyone who pushed to its branch have the maintain or admin role. It
+#   approves only while a ruleset of the base branch dismisses approvals on new
+#   pushes or requires the last push to be approved (classic branch protection
+#   is not read), and withdraws its approval when a later review no longer
+#   recommends the pull request. That approval counts toward the branch's
+#   review requirement, so such a pull request may merge without a human review.
 #
-# The merge recommendation status is advisory: the workflow never approves or
-# requests changes on a pull request, so it cannot satisfy a review requirement.
+#   The setting is repository-wide: it lets every workflow approve pull
+#   requests, including one that a collaborator with write access adds on a
+#   branch of this repository. Turn it on only if that is acceptable.
+#
+# For every other pull request the merge recommendation status is advisory, and
+# a maintainer's approval is still required. The workflow never requests changes.
 #
 # Dependency provenance: https://github.com/alibaba/open-code-review,
 # Apache-2.0, pinned below to an exact commit. The nested OCR package is also
@@ -472,6 +485,215 @@ jobs:
             core.setOutput('state', state);
             core.setOutput('description', description);
 
+      - name: Approve a maintainer's recommended pull request
+        id: approval
+        # Also runs when the review doesn't recommend merging, or its status wasn't published,
+        # to withdraw an earlier approval.
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          BASE_REF: ${{ needs.authorize.outputs.base_ref }}
+          EXPECTED_BASE_SHA: ${{ needs.authorize.outputs.base_sha }}
+          EXPECTED_HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
+          PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
+          STATE: ${{ steps.merge-recommendation.outputs.state }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pullNumber = Number(process.env.PR_NUMBER);
+            const head = process.env.EXPECTED_HEAD_SHA;
+            // Marks this workflow's approvals, which share their login with every workflow's.
+            const marker = '<!-- ai-review-approval -->';
+
+            const reviewedPull = async () => {
+              const { data: pull } = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: pullNumber,
+              });
+              return pull.state === 'open' && !pull.draft &&
+                pull.base.ref === process.env.BASE_REF &&
+                pull.base.sha === process.env.EXPECTED_BASE_SHA && pull.head.sha === head
+                ? pull
+                : null;
+            };
+
+            // role_name tells maintain from write; the permission field reports both as write.
+            const isMaintainer = async (username) => {
+              try {
+                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                  owner,
+                  repo,
+                  username,
+                });
+                return ['admin', 'maintain'].includes(data.role_name);
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                return false;
+              }
+            };
+
+            // Whoever pushes to the branch puts commits on the pull request, whatever author
+            // they name, so every push to it must be a maintainer's. That includes pushes to
+            // an earlier branch of the same name, whose commits come back when it is restored.
+            // A fork's pushes, and more pushes than one page lists, can't be checked.
+            const pushers = async (pull) => {
+              if (pull.head.repo?.full_name !== `${owner}/${repo}`) return null;
+              const { data: activities, headers } = await github.request(
+                'GET /repos/{owner}/{repo}/activity',
+                { owner, repo, ref: `refs/heads/${pull.head.ref}`, per_page: 100 },
+              );
+              // The page must hold the whole history: from the reviewed commit back to the
+              // first creation of a branch of this name, with no page after it.
+              if (activities[0]?.after !== head || activities.length === 100 ||
+                  headers.link?.includes('rel="next"') ||
+                  activities.at(-1).activity_type !== 'branch_creation') {
+                return null;
+              }
+              const logins = new Set();
+              for (const activity of activities) {
+                if (!activity.actor?.login) return null;
+                logins.add(activity.actor.login);
+              }
+              return [...logins];
+            };
+
+            // Whether the reviewed commit may have this workflow's approval now.
+            const mayApprove = async () => {
+              if (process.env.STATE !== 'success') return false;
+
+              // An approval that outlived a later push would approve unreviewed code.
+              const rules = await github.paginate(
+                'GET /repos/{owner}/{repo}/rules/branches/{branch}',
+                { owner, repo, branch: process.env.BASE_REF, per_page: 100 },
+              );
+              const resetsOnPush = rules.some((rule) => rule.type === 'pull_request' && (
+                rule.parameters?.dismiss_stale_reviews_on_push === true ||
+                rule.parameters?.require_last_push_approval === true
+              ));
+              if (!resetsOnPush) {
+                core.notice('Not approving: the branch rules keep approvals after new pushes.');
+                return false;
+              }
+
+              const pull = await reviewedPull();
+              if (!pull) {
+                core.notice('Not approving: the pull request changed after review.');
+                return false;
+              }
+              if (!(await isMaintainer(pull.user.login))) {
+                core.notice(
+                  'Not approving: the pull request author does not have the maintain or admin ' +
+                  'role.',
+                );
+                return false;
+              }
+              const pushedBy = await pushers(pull);
+              if (!pushedBy) {
+                core.notice('Not approving: could not tell who pushed to the pull request branch.');
+                return false;
+              }
+              for (const login of pushedBy) {
+                if (!(await isMaintainer(login))) {
+                  core.notice(
+                    'Not approving: someone without the maintain or admin role pushed to the ' +
+                    'pull request branch.',
+                  );
+                  return false;
+                }
+              }
+              return true;
+            };
+            // A check that fails counts as a commit that may not have the approval, so the
+            // approvals are withdrawn before the step fails.
+            let eligible = false;
+            let checkFailure = null;
+            try {
+              eligible = await mayApprove();
+            } catch (error) {
+              checkFailure = error;
+            }
+
+            const dismiss = (review, message) => github.rest.pulls.dismissReview({
+              owner,
+              repo,
+              pull_number: pullNumber,
+              review_id: review.id,
+              message,
+            });
+
+            // An approval stands only for a commit that may have it now. One of another commit,
+            // or of this commit once it may not, is withdrawn, which also clears an approval
+            // that a cancelled run left on a commit it didn't check.
+            const reviews = await github.paginate(github.rest.pulls.listReviews, {
+              owner,
+              repo,
+              pull_number: pullNumber,
+              per_page: 100,
+            });
+            let approved = false;
+            const failures = [];
+            for (const review of reviews) {
+              if (review.user?.login !== 'github-actions[bot]' || review.state !== 'APPROVED' ||
+                  !review.body?.includes(marker)) {
+                continue;
+              }
+              if (eligible && review.commit_id === head) {
+                approved = true;
+                continue;
+              }
+              try {
+                await dismiss(review, 'This approval no longer holds for the pull request.');
+              } catch (error) {
+                failures.push(`review ${review.id}: ${error.message}`);
+              }
+            }
+            if (failures.length) {
+              throw new Error(`Could not withdraw an approval: ${failures.join('; ')}`);
+            }
+            if (checkFailure) throw checkFailure;
+            if (!eligible) return;
+            if (approved) {
+              core.setOutput('approved', 'true');
+              return;
+            }
+
+            let review;
+            try {
+              ({ data: review } = await github.rest.pulls.createReview({
+                owner,
+                repo,
+                pull_number: pullNumber,
+                commit_id: head,
+                event: 'APPROVE',
+                body: `AI review of ${head.slice(0, 8)} found no medium-or-higher issues, ` +
+                  'and the change touches no protocol, schema, or security-sensitive paths. ' +
+                  'Its author and everyone who pushed to its branch have the maintain or ' +
+                  `admin role, so the workflow approves it.\n${marker}`,
+              }));
+            } catch (error) {
+              // GitHub answers 422 when it refuses the review, as it does unless the
+              // repository lets GitHub Actions approve pull requests.
+              if (error.status !== 422) throw error;
+              core.notice(`Not approving: ${error.message}`);
+              return;
+            }
+            // A push since the checks above came before this approval, so nothing dismissed it.
+            // The approval is withdrawn unless the pull request is read again and is unchanged.
+            let unchanged = false;
+            try {
+              unchanged = (await reviewedPull()) !== null;
+            } finally {
+              if (!unchanged) {
+                await dismiss(review, 'The pull request changed while it was being approved.');
+              }
+            }
+            if (!unchanged) {
+              core.notice('Not approving: the pull request changed after review.');
+              return;
+            }
+            core.setOutput('approved', 'true');
+
       - name: Add merge recommendation to the summary comment
         if: ${{ !cancelled() && steps.publish-findings.outcome == 'success' }}
         continue-on-error: true
@@ -481,6 +703,8 @@ jobs:
           PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
           STATE: ${{ steps.merge-recommendation.outputs.state }}
           DESCRIPTION: ${{ steps.merge-recommendation.outputs.description }}
+          APPROVED: ${{ steps.approval.outputs.approved }}
+          APPROVAL_OUTCOME: ${{ steps.approval.outcome }}
         with:
           script: |
             const start = '<!-- ai-merge-recommendation -->';
@@ -512,7 +736,11 @@ jobs:
               `\`${process.env.EXPECTED_HEAD_SHA.slice(0, 7)}\`: ` +
               `${labels[process.env.STATE] || labels.error}. ` +
               (description ? `\`${description}\` ` : '') +
-              "_Advisory: a maintainer's approval is still required._\n" +
+              (process.env.APPROVED === 'true'
+                ? '_`github-actions` approved this commit._\n'
+                : process.env.APPROVAL_OUTCOME === 'failure'
+                  ? '_The approval step failed: check this run and the reviews above._\n'
+                  : "_Advisory: a maintainer's approval is still required._\n") +
               end;
             // The review helper rewrites the summary on every run, keeping only its own
             // markers, so the block goes after the leading markers and replaces any older one.
