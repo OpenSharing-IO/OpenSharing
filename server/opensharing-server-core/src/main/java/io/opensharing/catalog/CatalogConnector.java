@@ -26,7 +26,7 @@ public interface CatalogConnector {
   /**
    * Resolves an asset as {@code auth}. Also the existence check: missing assets throw {@link
    * AssetNotFoundException}. {@code options} says whether to include read credentials for an
-   * Iceberg table's storage location.
+   * Iceberg table's storage location, and whether its metadata needs every snapshot.
    */
   ResolvedAsset resolveAsset(Asset asset, ResolveOptions options, AuthContext auth);
 

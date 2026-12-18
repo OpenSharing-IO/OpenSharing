@@ -20,6 +20,7 @@ import io.opensharing.http.ApiException;
 import io.opensharing.recipient.RecipientPrincipal;
 import io.opensharing.share.ShareEntity;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -395,9 +396,9 @@ class ProtocolIcebergTablesTest {
   }
 
   @Test
-  void loadTableLeavesOutUnreferencedSnapshotsWhenAskedTo() {
+  void loadTableAsksTheCatalogForReferencedSnapshotsOnlyAndLeavesOutTheRest() {
     // The main branch is at snapshot 3 and a tag at snapshot 1; nothing refers to snapshot 2. The
-    // catalog returns the metadata whole.
+    // catalog returns the metadata whole, whatever it is asked for.
     ResolvedAsset resolved =
         ResolvedAsset.builder(AssetType.TABLE, "main.lake.trips")
             .location(new AssetLocation("s3://bucket/t/", List.of()))
@@ -414,7 +415,8 @@ class ProtocolIcebergTablesTest {
                     List.of(credential("s3://bucket/t/", CloudProvider.AWS)),
                     Map.of()))
             .build();
-    ProtocolIcebergTables tables = tablesResolving(resolved);
+    List<ResolveOptions> asked = new ArrayList<>();
+    ProtocolIcebergTables tables = tablesResolving(resolved, asked);
 
     // Asked for every snapshot, the table has the metadata as the catalog returned it.
     IcebergTable whole = tables.loadTable(null, "share", "lake", "trips", false, false);
@@ -425,6 +427,10 @@ class ProtocolIcebergTablesTest {
     assertEquals(1, referenced.metadata().path("snapshots").path(0).path("snapshot-id").asLong());
     assertEquals(3, referenced.metadata().path("snapshots").path(1).path("snapshot-id").asLong());
     assertEquals("s3://bucket/t/", referenced.credentials().get(0).prefix());
+
+    // The catalog was asked for no more than each needed.
+    assertEquals(
+        List.of(new ResolveOptions(false, false), new ResolveOptions(true, true)), asked);
   }
 
   @Test
@@ -478,6 +484,12 @@ class ProtocolIcebergTablesTest {
   }
 
   private static ProtocolIcebergTables tablesResolving(ResolvedAsset resolved) {
+    return tablesResolving(resolved, new ArrayList<>());
+  }
+
+  /** As above, adding the options of each catalog lookup to {@code asked}. */
+  private static ProtocolIcebergTables tablesResolving(
+      ResolvedAsset resolved, List<ResolveOptions> asked) {
     ProtocolShares shares =
         new ProtocolShares(null, null) {
           @Override
@@ -502,6 +514,7 @@ class ProtocolIcebergTablesTest {
           @Override
           public ResolvedAsset resolveTable(
               ShareEntity share, String schemaAlias, String tableAlias, ResolveOptions options) {
+            asked.add(options);
             return resolved;
           }
         };
