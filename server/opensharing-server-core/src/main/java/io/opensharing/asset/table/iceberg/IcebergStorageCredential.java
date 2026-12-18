@@ -3,6 +3,7 @@ package io.opensharing.asset.table.iceberg;
 import io.opensharing.asset.table.StorageLocations;
 import io.opensharing.catalog.StorageCredentials;
 import io.opensharing.exception.CatalogException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -48,10 +49,16 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
 
   private static final Pattern SCHEME = Pattern.compile("([A-Za-z][A-Za-z0-9+.-]*):");
 
+  /** The Azure schemes Iceberg's ADLS file IO reads, wasb through the Data Lake APIs too. */
+  private static final Set<String> ADLS_SCHEMES =
+      Stream.of(StorageLocations.AZURE_SCHEMES, StorageLocations.WASB_SCHEMES)
+          .flatMap(Set::stream)
+          .collect(Collectors.toUnmodifiableSet());
+
   private static final Set<String> CLOUD_SCHEMES =
       Stream.of(
               StorageLocations.S3_SCHEMES,
-              StorageLocations.AZURE_SCHEMES,
+              ADLS_SCHEMES,
               StorageLocations.GCS_SCHEMES,
               StorageLocations.R2_SCHEMES)
           .flatMap(Set::stream)
@@ -187,10 +194,17 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
     }
     List<IcebergStorageCredential> adls =
         credentials.stream()
-            .filter(credential -> StorageLocations.AZURE_SCHEMES.contains(scheme(credential)))
+            .filter(credential -> ADLS_SCHEMES.contains(scheme(credential)))
             .toList();
+    // Once advertised, Iceberg's refresher looks up every Azure token by its path's host, and a
+    // WASB table's files can be abfss paths at a Data Lake host that no WASB prefix contains, so a
+    // table with a WASB credential keeps the tokens it was given.
     boolean adlsRefreshable =
-        adls.stream().allMatch(c -> ADLS_REFRESH_ENDPOINT.equals(c.refreshEndpointProperty()));
+        adls.stream()
+            .allMatch(
+                c ->
+                    !StorageLocations.WASB_SCHEMES.contains(scheme(c))
+                        && ADLS_REFRESH_ENDPOINT.equals(c.refreshEndpointProperty()));
     // Iceberg's ADLS refresher picks an account's credential as the one, of any storage, whose
     // prefix contains the account's host, such as root.dfs.core.windows.net, so each host must be
     // in exactly one prefix.
@@ -256,18 +270,29 @@ public record IcebergStorageCredential(String prefix, Map<String, String> config
 
   /**
    * The storage account host of an {@code abfss://container@account.dfs.core.windows.net/} prefix,
-   * then the account name in front of it.
+   * then the account name in front of it. A WASB prefix's Blob host also brings the account's Data
+   * Lake host, which Iceberg looks the token up by when the table's files are abfs paths.
    */
   private static List<String> azureAccounts(StorageCredentials minted) {
-    String authority = authority(minted, StorageLocations.AZURE_SCHEMES);
+    String authority = authority(minted, ADLS_SCHEMES);
     int at = authority.indexOf('@');
     if (at < 0) {
       throw invalidPrefix(minted, null);
     }
     requireName(authority.substring(0, at), minted);
     String host = requireName(authority.substring(at + 1), minted);
+    List<String> accounts = new ArrayList<>(List.of(host));
+    String blob = StorageLocations.AZURE_BLOB_ENDPOINT;
+    if (StorageLocations.WASB_SCHEMES.contains(scheme(minted))
+        && host.toLowerCase(Locale.ROOT).endsWith(blob)) {
+      String account = host.substring(0, host.length() - blob.length());
+      accounts.add(account + StorageLocations.AZURE_DFS_ENDPOINT);
+    }
     int dot = host.indexOf('.');
-    return dot < 0 ? List.of(host) : List.of(host, host.substring(0, dot));
+    if (dot >= 0) {
+      accounts.add(host.substring(0, dot));
+    }
+    return accounts;
   }
 
   /**

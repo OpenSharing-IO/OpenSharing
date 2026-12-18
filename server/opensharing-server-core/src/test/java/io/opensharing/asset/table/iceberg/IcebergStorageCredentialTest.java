@@ -297,6 +297,42 @@ class IcebergStorageCredentialTest {
   }
 
   @Test
+  void keysAWasbSasTokenByTheAccountsDataLakeHostToo() {
+    // Iceberg looks a token up by the host of each file's path, and a WASB table's files can be
+    // abfss:// paths at the account's Data Lake host.
+    IcebergStorageCredential credential =
+        IcebergStorageCredential.from(
+            new StorageCredentials(
+                "wasbs://container@account.blob.core.windows.net/table/",
+                CloudProvider.AZURE,
+                Map.of(StorageCredentials.SAS_TOKEN, "sv=sig"),
+                EXPIRATION));
+
+    assertEquals(
+        Map.of(
+            "adls.sas-token.account.blob.core.windows.net", "sv=sig",
+            "adls.sas-token-expires-at-ms.account.blob.core.windows.net", EXPIRES_AT,
+            "adls.sas-token.account.dfs.core.windows.net", "sv=sig",
+            "adls.sas-token-expires-at-ms.account.dfs.core.windows.net", EXPIRES_AT,
+            "adls.sas-token.account", "sv=sig",
+            "adls.sas-token-expires-at-ms.account", EXPIRES_AT),
+        credential.config());
+  }
+
+  @Test
+  void keysAWasbSasTokenByTheDataLakeHostWhateverTheBlobHostsCase() {
+    IcebergStorageCredential credential =
+        IcebergStorageCredential.from(
+            new StorageCredentials(
+                "wasbs://container@account.Blob.Core.Windows.Net/table/",
+                CloudProvider.AZURE,
+                Map.of(StorageCredentials.SAS_TOKEN, "sv=sig"),
+                EXPIRATION));
+
+    assertEquals("sv=sig", credential.config().get("adls.sas-token.account.dfs.core.windows.net"));
+  }
+
+  @Test
   void mapsAGcsOauthToken() {
     // Map a GCS OAuth token.
     IcebergStorageCredential credential =
@@ -426,7 +462,13 @@ class IcebergStorageCredentialTest {
         Map.of(
             // AWS prefixes need a scheme other than another cloud's, and a bucket under S3's.
             CloudProvider.AWS,
-                List.of("s3://", "s3:///t/", "s3:/bucket/t/", "b/t", "gs://bucket/t/"),
+                List.of(
+                    "s3://",
+                    "s3:///t/",
+                    "s3:/bucket/t/",
+                    "b/t",
+                    "gs://bucket/t/",
+                    "wasbs://c@acct.blob.core.windows.net/t/"),
             // GCS prefixes need a scheme other than another cloud's, and a bucket under gs.
             CloudProvider.GCP, List.of("gs://", "b/t", "s3://bucket/t/"),
             // Azure prefixes need container@host, with a host that names an account.
