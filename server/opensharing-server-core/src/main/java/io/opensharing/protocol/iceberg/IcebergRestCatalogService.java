@@ -195,7 +195,8 @@ public final class IcebergRestCatalogService {
                     ObjectNames.normalize(share),
                     ObjectNames.normalize(namespace),
                     ObjectNames.normalize(table),
-                    withCredentials));
+                    withCredentials,
+                    false));
     if (!withCredentials) {
       return new LoadTableResponse(loaded.metadataLocation(), loaded.metadata(), null, null);
     }

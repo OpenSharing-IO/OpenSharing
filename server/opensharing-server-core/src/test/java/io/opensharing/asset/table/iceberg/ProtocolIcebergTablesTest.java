@@ -116,7 +116,7 @@ class ProtocolIcebergTablesTest {
     ApiException missing =
         assertThrows(
             ApiException.class,
-            () -> icebergTables.loadTable(null, "share", "lake", "trips", true));
+            () -> icebergTables.loadTable(null, "share", "lake", "trips", true, false));
     assertEquals(404, missing.getStatus());
     ApiException noCredentials =
         assertThrows(
@@ -331,7 +331,7 @@ class ProtocolIcebergTablesTest {
 
     IcebergTable result =
         tablesResolving(azureTable(wasb, metadata, wasb))
-            .loadTable(null, "share", "lake", "trips", true);
+            .loadTable(null, "share", "lake", "trips", true, false);
 
     assertEquals(metadata, result.metadataLocation());
     // The credential has the token for the files at the Data Lake host.
@@ -350,7 +350,7 @@ class ProtocolIcebergTablesTest {
 
     assertThrows(
         CatalogException.class,
-        () -> tablesResolving(resolved).loadTable(null, "share", "lake", "trips", true));
+        () -> tablesResolving(resolved).loadTable(null, "share", "lake", "trips", true, false));
   }
 
   @Test
@@ -363,7 +363,7 @@ class ProtocolIcebergTablesTest {
 
     assertThrows(
         CatalogException.class,
-        () -> tablesResolving(resolved).loadTable(null, "share", "lake", "trips", true));
+        () -> tablesResolving(resolved).loadTable(null, "share", "lake", "trips", true, false));
   }
 
   @Test
@@ -386,12 +386,45 @@ class ProtocolIcebergTablesTest {
     ProtocolIcebergTables tables = tablesResolving(resolved);
 
     // Metadata and vended credentials must both pass their R2 coverage checks.
-    IcebergTable result = tables.loadTable(null, "share", "lake", "trips", true);
+    IcebergTable result = tables.loadTable(null, "share", "lake", "trips", true, false);
 
     // The metadata remains at the location written by Iceberg.
     assertEquals("s3://bucket/t/metadata/v1.json", result.metadataLocation());
     // The returned credentials match the file IO path scheme.
     assertEquals("s3://bucket/t/", result.credentials().get(0).prefix());
+  }
+
+  @Test
+  void loadTableLeavesOutUnreferencedSnapshotsWhenAskedTo() {
+    // The main branch is at snapshot 3 and a tag at snapshot 1; nothing refers to snapshot 2. The
+    // catalog returns the metadata whole.
+    ResolvedAsset resolved =
+        ResolvedAsset.builder(AssetType.TABLE, "main.lake.trips")
+            .location(new AssetLocation("s3://bucket/t/", List.of()))
+            .additionalProperties(
+                new TableProperties(
+                    DataSourceFormat.ICEBERG,
+                    "s3://bucket/t/metadata/v3.json",
+                    """
+                    {"current-snapshot-id": 3,
+                     "refs": {"main": {"snapshot-id": 3, "type": "branch"},
+                              "audited": {"snapshot-id": 1, "type": "tag"}},
+                     "snapshots": [{"snapshot-id": 1}, {"snapshot-id": 2}, {"snapshot-id": 3}]}
+                    """,
+                    List.of(credential("s3://bucket/t/", CloudProvider.AWS)),
+                    Map.of()))
+            .build();
+    ProtocolIcebergTables tables = tablesResolving(resolved);
+
+    // Asked for every snapshot, the table has the metadata as the catalog returned it.
+    IcebergTable whole = tables.loadTable(null, "share", "lake", "trips", false, false);
+    assertEquals(3, whole.metadata().path("snapshots").size());
+    // Asked for referenced snapshots only, it leaves out the one nothing refers to.
+    IcebergTable referenced = tables.loadTable(null, "share", "lake", "trips", true, true);
+    assertEquals(2, referenced.metadata().path("snapshots").size());
+    assertEquals(1, referenced.metadata().path("snapshots").path(0).path("snapshot-id").asLong());
+    assertEquals(3, referenced.metadata().path("snapshots").path(1).path("snapshot-id").asLong());
+    assertEquals("s3://bucket/t/", referenced.credentials().get(0).prefix());
   }
 
   @Test
@@ -412,7 +445,7 @@ class ProtocolIcebergTablesTest {
     // It is outside the table's location, which is a catalog failure.
     assertThrows(
         CatalogException.class,
-        () -> tablesResolving(resolved).loadTable(null, "share", "lake", "trips", false));
+        () -> tablesResolving(resolved).loadTable(null, "share", "lake", "trips", false, false));
   }
 
   private static StorageCredentials credential(String prefix, CloudProvider provider) {
