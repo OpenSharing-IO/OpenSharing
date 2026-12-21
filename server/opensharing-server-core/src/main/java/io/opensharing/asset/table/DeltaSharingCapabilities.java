@@ -22,7 +22,7 @@ public final class DeltaSharingCapabilities {
   private static final String COLUMN_MAPPING_MODE = "delta.columnMapping.mode";
 
   private static final Set<String> KEYS =
-      Set.of("responseformat", "readerfeatures", "includeendstreamaction", "storagetypes");
+      Set.of("responseformat", "readerfeatures", "includeendstreamaction");
 
   private DeltaSharingCapabilities() {}
 
@@ -103,26 +103,6 @@ public final class DeltaSharingCapabilities {
   }
 
   /**
-   * Refuses credentials for S3-compatible storage or R2 to a client that did not list it in {@code
-   * storagetypes}; it would send them to AWS S3.
-   */
-  public static void requireStorageType(String header, TemporaryCredentials credentials) {
-    String required =
-        credentials.r2Credentials() != null
-            ? "r2"
-            : credentials.awsTempCredentials() != null
-                    && credentials.awsTempCredentials().s3Endpoint() != null
-                ? "s3compatible"
-                : null;
-    if (required != null && !listed(parse(header).get("storagetypes")).contains(required)) {
-      throw ApiException.invalidParameter(
-          "The table's storage requires storagetypes="
-              + required
-              + " in delta-sharing-capabilities");
-    }
-  }
-
-  /**
    * The capabilities this server knows. Clients advertise ones it does not, such as asyncquery,
    * and may send parts without a value; both are ignored.
    */
@@ -173,17 +153,14 @@ public final class DeltaSharingCapabilities {
   }
 
   private static Set<String> advertisedReaderFeatures(String header) {
-    return listed(parse(header).get("readerfeatures"));
-  }
-
-  private static Set<String> listed(String value) {
+    String value = parse(header).get("readerfeatures");
     if (value == null) {
       return Set.of();
     }
-    Set<String> listed = new LinkedHashSet<>();
+    Set<String> advertised = new LinkedHashSet<>();
     for (String token : value.split(",")) {
-      listed.add(token.trim());
+      advertised.add(token.trim());
     }
-    return listed;
+    return advertised;
   }
 }

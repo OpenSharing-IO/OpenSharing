@@ -60,27 +60,6 @@ class DeltaSharingCapabilitiesTest {
     assertEquals(ResponseFormat.PARQUET, choose("readerfeatures=notAFeature"));
   }
 
-
-  @Test
-  void refusesS3CompatibleAndR2CredentialsToClientsThatDidNotListThem() {
-    TemporaryCredentials aws = credentials(null, null);
-    TemporaryCredentials s3Compatible = credentials("https://s3.example.com", null);
-    TemporaryCredentials r2 =
-        credentials(null, new TemporaryCredentials.R2Credentials("key", "secret", "session"));
-
-    assertDoesNotThrow(() -> DeltaSharingCapabilities.requireStorageType(null, aws));
-    assertThrows(
-        ApiException.class, () -> DeltaSharingCapabilities.requireStorageType(null, s3Compatible));
-    assertThrows(
-        ApiException.class,
-        () -> DeltaSharingCapabilities.requireStorageType("storagetypes=s3compatible", r2));
-    assertDoesNotThrow(
-        () ->
-            DeltaSharingCapabilities.requireStorageType(
-                "responseformat=delta;StorageTypes=R2, S3Compatible", s3Compatible));
-    assertDoesNotThrow(
-        () -> DeltaSharingCapabilities.requireStorageType("storagetypes=s3compatible,r2", r2));
-  }
   private static ResponseFormat choose(String header) {
     return DeltaSharingCapabilities.choose(header, 1);
   }
@@ -173,20 +152,5 @@ class DeltaSharingCapabilitiesTest {
                 "responseformat=parquet", Map.of("delta.columnMapping.mode", "none"), 3));
     assertDoesNotThrow(
         () -> DeltaSharingCapabilities.requireColumnMappingSupport(null, Map.of(), 3));
-  }
-
-  private static TemporaryCredentials credentials(
-      String s3Endpoint, TemporaryCredentials.R2Credentials r2) {
-    TemporaryCredentials.AwsTempCredentials aws =
-        r2 != null
-            ? null
-            : new TemporaryCredentials.AwsTempCredentials(
-                "key",
-                "secret",
-                "session",
-                s3Endpoint,
-                "us-east-1",
-                s3Endpoint == null ? null : true);
-    return new TemporaryCredentials("s3://bucket/table/", aws, null, null, r2, 0L);
   }
 }
