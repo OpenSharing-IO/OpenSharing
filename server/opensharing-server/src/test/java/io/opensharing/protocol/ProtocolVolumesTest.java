@@ -104,13 +104,13 @@ class ProtocolVolumesTest extends ProtocolApiSupport {
     String bearer = createAndActivateRecipient("volume-creds-partner");
     grant("volume-creds", "volume-creds-partner");
 
-    // Unwrapped, without a location, and any body is ignored.
+    // Unwrapped, with the storage location the credentials are for, and any body is ignored.
     for (String body : new String[] {null, "{}", "{"}) {
       Response minted = server.post(credentials("VOLUME-CREDS", "SALES", "LANDING"), bearer, body);
       assertEquals(200, minted.status());
       JsonNode credentials = minted.body();
       assertTrue(credentials.path("credentials").isMissingNode());
-      assertTrue(credentials.path("location").isMissingNode());
+      assertEquals("s3://test/main.sales.landing/", credentials.path("location").asText());
       JsonNode aws = credentials.path("awsTempCredentials");
       assertTrue(aws.path("accessKeyId").asText().startsWith("ASIA"));
       assertTrue(aws.has("secretAccessKey"));

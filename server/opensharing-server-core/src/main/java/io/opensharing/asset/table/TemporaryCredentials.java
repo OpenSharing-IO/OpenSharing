@@ -32,19 +32,25 @@ public record TemporaryCredentials(
 
   /**
    * Credentials the catalog vends as {@code owner} for {@code request}'s storage location: the
-   * first it returns whose prefix covers that location.
+   * first it returns whose prefix is that location. One for a directory above it would reach
+   * beyond the location, so it is not returned.
    */
   public static TemporaryCredentials mint(
       CatalogConnector catalog, CredentialRequest request, AuthContext owner) {
     String location = request.storageLocation();
     StorageCredentials minted =
         catalog.getStorageCredentials(request, owner).stream()
-            .filter(candidate -> StorageLocations.covers(candidate.prefix(), location))
+            .filter(
+                candidate ->
+                    candidate.prefix() != null
+                        && StorageLocations.same(candidate.prefix(), location))
             .findFirst()
             .orElseThrow(
                 () ->
                     new CatalogException(
-                        "catalog returned no credentials for location '" + location + "'"));
+                        "catalog returned no credentials scoped to location '"
+                            + location
+                            + "'"));
     return from(minted);
   }
 
