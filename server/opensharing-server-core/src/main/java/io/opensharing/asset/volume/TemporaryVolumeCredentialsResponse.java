@@ -7,16 +7,18 @@ import io.opensharing.asset.table.TemporaryCredentials.GcpOauthToken;
 import io.opensharing.asset.table.TemporaryCredentials.R2Credentials;
 
 /**
- * Generate Temporary Volume Credentials response. Unlike the table one it is unwrapped and has no
- * {@code location}, since a volume has only its storage location. Only the field for the storage's
- * cloud is set:
+ * Generate Temporary Volume Credentials response. Unlike the table one it is unwrapped; as in the
+ * table one, {@code location} is the storage location the credentials are for. Only the field for
+ * the storage's cloud is set:
  *
  * <pre>{@code
- * {"awsTempCredentials": {...}, "azureUserDelegationSas": {...}, "gcpOauthToken": {...},
+ * {"location": "<storage location>",
+ *  "awsTempCredentials": {...}, "azureUserDelegationSas": {...}, "gcpOauthToken": {...},
  *  "r2Credentials": {...}, "expirationTime": <epoch milliseconds>}
  * }</pre>
  */
 public record TemporaryVolumeCredentialsResponse(
+    String location,
     AwsTempCredentials awsTempCredentials,
     AzureUserDelegationSas azureUserDelegationSas,
     GcpOauthToken gcpOauthToken,
@@ -25,6 +27,7 @@ public record TemporaryVolumeCredentialsResponse(
 
   static TemporaryVolumeCredentialsResponse from(TemporaryCredentials credentials) {
     return new TemporaryVolumeCredentialsResponse(
+        credentials.location(),
         credentials.awsTempCredentials(),
         credentials.azureUserDelegationSas(),
         credentials.gcpOauthToken(),

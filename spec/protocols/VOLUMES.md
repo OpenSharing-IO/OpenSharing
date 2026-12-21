@@ -455,7 +455,7 @@ Generate temporary cloud credentials for a volume's storage location. The recipi
 - **Scope:** the credentials must allow only reading and listing the volume's `storageLocation` and everything under it, with no write access. The scope ends at a `/`, so credentials for `s3://bucket/vol1` do not reach `s3://bucket/vol10/`.
 - **Lifetime:** credentials should be short-lived; 1 hour or less is recommended. Credentials issued before the recipient's bearer token expires stay valid until their own `expirationTime`, so they outlive the token by at most their lifetime. A server that checks every storage request itself, instead of handing out cloud credentials, should apply revocation immediately.
 - **Removal:** removing a volume from a share, or the recipient's access to the share, takes effect for credentials already issued when they expire.
-- **Response:** unlike [Generate Temporary Table Credential](https://github.com/delta-io/delta-sharing/blob/main/PROTOCOL.md#generate-temporary-table-credential), the response is not wrapped in `credentials` and has no `location`, since the credentials always cover the volume's `storageLocation`.
+- **Response:** `location` is the storage location the credentials are for, as in [Generate Temporary Table Credential](https://github.com/delta-io/delta-sharing/blob/main/PROTOCOL.md#generate-temporary-table-credential). Unlike Generate Temporary Table Credential, the response is not wrapped in `credentials`.
 
 <table>
 <tr>
@@ -527,6 +527,7 @@ Only one of `awsTempCredentials`, `azureUserDelegationSas`, `gcpOauthToken`, or 
 
 ```json
 {
+  "location": "string",
   "awsTempCredentials": {
     "accessKeyId": "string",
     "secretAccessKey": "string",
