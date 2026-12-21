@@ -10,12 +10,11 @@ A recipient reads a volume's files directly from cloud storage, as with [directo
     - [List Volumes in a Schema](#list-volumes-in-a-schema)
     - [Get Volume](#get-volume)
     - [Generate Temporary Volume Credentials](#generate-temporary-volume-credentials)
-    - [Errors](#errors)
 - [Credential Models](#credential-models)
 
 ## REST APIs
 
-Here are the APIs to access volumes in the OpenSharing Protocol. All of the REST APIs currently use [bearer tokens for authorization](https://tools.ietf.org/html/rfc6750). The `{prefix}` of each API is configurable, and servers hosted by different providers may pick different prefixes.
+Here are the APIs to access volumes in the OpenSharing Protocol. All of the REST APIs currently use [bearer tokens for authorization](https://tools.ietf.org/html/rfc6750). The `{prefix}` of each API is configurable, and servers hosted by different providers may pick different prefixes. A share the recipient holds no grant on answers 404 like one that does not exist, so a recipient cannot tell whether it exists.
 
 ### Volume Object
 
@@ -653,16 +652,6 @@ Only one of `awsTempCredentials`, `azureUserDelegationSas`, `gcpOauthToken`, or 
 </details>
 
 ---
-
-### Errors
-
-The volume APIs answer client errors with these status codes and `errorCode` values in the error body.
-
-| Status | errorCode | When |
-|---|---|---|
-| 400 | `INVALID_PARAMETER_VALUE` | A name or a paging argument (`maxResults`, `pageToken`) is invalid. |
-| 401 | `UNAUTHENTICATED` | The bearer token is missing, invalid or expired. |
-| 404 | `RESOURCE_DOES_NOT_EXIST` | The share, schema or volume does not exist, or the name is shared as another asset type. A share the recipient holds no grant on also answers 404, so a recipient cannot tell whether it exists. |
 
 ## Credential Models
 
