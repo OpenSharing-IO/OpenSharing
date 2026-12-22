@@ -55,13 +55,7 @@ class Transport:
         for attempt in range(4):
             self._check_expiration()
             if self._session is None:
-                self._session = self._session_factory()
-                self._session.mount(
-                    "http://", requests.adapters.HTTPAdapter(max_retries=0)
-                )
-                self._session.mount(
-                    "https://", requests.adapters.HTTPAdapter(max_retries=0)
-                )
+                self._session = self._create_session()
             response = None
             status = None
             retry = False
@@ -147,6 +141,23 @@ class Transport:
                 raise failure from None
             self._sleep(2**attempt)
         raise AssertionError("unreachable")
+
+    def _create_session(self):
+        session = None
+        try:
+            session = self._session_factory()
+            session.mount("http://", requests.adapters.HTTPAdapter(max_retries=0))
+            session.mount("https://", requests.adapters.HTTPAdapter(max_retries=0))
+            return session
+        except OSError:
+            if session is not None:
+                try:
+                    session.close()
+                except OSError:
+                    pass
+            raise OpenSharingError(
+                "CLIENT_ERROR", "Failed to initialize OpenSharing HTTP client."
+            ) from None
 
     def _server_error(self, status: int, body: bytes | None) -> OpenSharingError:
         code = None
