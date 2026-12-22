@@ -10,6 +10,56 @@ from opensharing._internal.profile import Profile
 from opensharing._internal.transport import Transport
 
 
+def test_session_setup_failure_is_safe_and_only_later_call_retries_setup():
+    with requests.Session() as session:
+        session.send = Mock(
+            return_value=Mock(spec=requests.Response, status_code=200, content=b"{}")
+        )
+        factory = Mock(side_effect=[OSError("TEST_ONLY_TOKEN"), session])
+        sleep = Mock()
+        transport = Transport(
+            Profile(1, "https://provider.example", "TEST_ONLY_TOKEN"),
+            ClientOptions(),
+            session_factory=factory,
+            sleep=sleep,
+        )
+        with pytest.raises(OpenSharingError) as caught:
+            transport.get(["shares"], {}, lambda value: value)
+        error = caught.value
+        assert (error.code, error.http_status, error.server_error_code) == (
+            "CLIENT_ERROR",
+            None,
+            None,
+        )
+        assert "TEST_ONLY_TOKEN" not in str(error)
+        assert error.__suppress_context__
+        assert factory.call_count == 1
+        session.send.assert_not_called()
+        sleep.assert_not_called()
+        assert transport.get(["shares"], {}, lambda value: value) == {}
+        assert factory.call_count == 2
+        session.send.assert_called_once()
+        transport.close()
+
+
+@pytest.mark.parametrize(
+    "error", [TypeError("programming error"), MemoryError("allocation failed")]
+)
+def test_native_setup_errors_are_not_normalized(error):
+    factory, sleep = Mock(side_effect=error), Mock()
+    transport = Transport(
+        Profile(1, "https://provider.example", "TEST_ONLY_TOKEN"),
+        ClientOptions(),
+        session_factory=factory,
+        sleep=sleep,
+    )
+    with pytest.raises(type(error)) as caught:
+        transport.get(["shares"], {}, lambda value: value)
+    assert caught.value is error
+    factory.assert_called_once()
+    sleep.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "error",
     [
