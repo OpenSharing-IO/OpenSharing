@@ -5,12 +5,14 @@ on:
     paths:
       - client/python/**
       - client/SPEC.md
+      - server/**
       - .github/workflows/client-python.yml
   push:
     branches: [main]
     paths:
       - client/python/**
       - client/SPEC.md
+      - server/**
       - .github/workflows/client-python.yml
   workflow_dispatch:
 
@@ -42,4 +44,30 @@ jobs:
       - name: Install wheel and test dependencies
         run: python -m pip install dist/opensharing_client-*.whl pytest
       - name: Test installed package
-        run: python -m pytest
+        run: python -m pytest -m "not reference_server"
+
+  reference-server:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: client/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: server/**/pom.xml
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.10"
+      - name: Build reference server
+        working-directory: server
+        run: mvn -B -ntp -pl opensharing-server -am -DskipTests package
+      - name: Install SDK wheel and tests
+        run: |
+          python -m pip wheel --wheel-dir dist .
+          python -m pip install dist/opensharing_client-*.whl pytest
+      - name: Test reference-server interoperability
+        run: python -m pytest -m reference_server

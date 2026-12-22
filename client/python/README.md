@@ -18,7 +18,7 @@ The first request creates a session; later requests reuse it until close.
 
 ```sh
 python -m pip install -e '.[test]'
-python -m pytest
+python -m pytest -m "not reference_server"
 python -m pip wheel --no-deps --wheel-dir dist .
 ```
 
@@ -29,5 +29,15 @@ Tests cover timeout validation, immutable model snapshots, constructor errors,
 SDK error accessors, property iteration order, share hashing, and profile-token secrecy.
 
 The runnable example is `python examples/list_shares.py recipient.share`.
+
+Reference-server tests require Java 17+ and the built executable JAR. From this directory:
+
+```sh
+mvn -B -ntp -f ../../server/pom.xml -pl opensharing-server -am -DskipTests package
+python -m pytest -m reference_server
+```
+
+Set `OPENSHARING_SERVER_JAR` when the JAR is in another checkout. Tests start an isolated local
+server, activate a recipient profile, and verify granted shares, pagination, metadata, and errors.
 
 [#253]: https://github.com/OpenSharing-IO/OpenSharing/issues/253
