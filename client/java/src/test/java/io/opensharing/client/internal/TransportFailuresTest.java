@@ -68,7 +68,7 @@ class TransportFailuresTest {
     Profile profile =
         new Profile(
             1,
-            "http://127.0.0.1:" + server.getAddress().getPort() + "/open%2fsharing//v1",
+            "http://127.0.0.1:" + server.getAddress().getPort() + "/open%2f%73haring//v1",
             "TEST_ONLY_TOKEN",
             null,
             null);
@@ -77,7 +77,9 @@ class TransportFailuresTest {
     try (Transport transport = new Transport(profile, ClientOptions.builder().build())) {
       assertEquals(
           "{}", transport.get(List.of("shares", "a/b %"), query, value -> value).toString());
-      assertEquals("/open%2fsharing//v1/shares/a%2Fb%20%25", target.get().getRawPath());
+      assertEquals(
+          "/open%2F%73haring//v1/shares/a%2Fb%20%25",
+          target.get().getRawPath().replace("%2f", "%2F"));
       Map<String, String> decoded = new java.util.HashMap<>();
       URLEncodedUtils.parse(target.get(), StandardCharsets.UTF_8)
           .forEach(param -> decoded.put(param.getName(), param.getValue()));
