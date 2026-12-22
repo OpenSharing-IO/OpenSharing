@@ -65,6 +65,7 @@ class Transport:
             response = None
             status = None
             retry = False
+            failure = None
             try:
                 request = requests.Request(
                     "GET",
@@ -103,13 +104,22 @@ class Transport:
                 failure = self._server_error(status, body)
                 retry = status == 429 or 500 <= status <= 599
             except (requests.RequestException, OSError) as error:
+                failure = error
+                if isinstance(error, requests.RequestException) and not isinstance(
+                    error,
+                    (
+                        requests.ConnectionError,
+                        requests.Timeout,
+                        requests.exceptions.ChunkedEncodingError,
+                        requests.exceptions.ContentDecodingError,
+                    ),
+                ):
+                    raise
                 if status is not None and status != 200:
                     failure = self._server_error(status, None)
                     retry = status == 429 or 500 <= status <= 599
                 else:
-                    kind = _network_kind(error)
-                    if kind is None:
-                        raise
+                    kind = _network_kind(error) or "network I/O failed"
                     failure = OpenSharingError(
                         "NETWORK_ERROR", f"OpenSharing {kind}.", http_status=status
                     )
@@ -119,9 +129,20 @@ class Transport:
                         "connection reset",
                         "DNS resolution failed",
                     )
+            except BaseException as error:
+                # Cleanup must preserve cancellation and the operation's original error.
+                failure = error
+                raise
             finally:
                 if response is not None:
-                    response.close()
+                    try:
+                        response.close()
+                    except OSError:
+                        if failure is None:
+                            raise OpenSharingError(
+                                "CLIENT_ERROR",
+                                "Failed to release OpenSharing response.",
+                            ) from None
             if not retry or attempt == 3:
                 raise failure from None
             self._sleep(2**attempt)
