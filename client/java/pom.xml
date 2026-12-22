@@ -20,7 +20,7 @@
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <opensharing.server.version>0.1.2-SNAPSHOT</opensharing.server.version>
+    <opensharing.server.version>0.2.1-SNAPSHOT</opensharing.server.version>
     <test.netty.version>4.2.18.Final</test.netty.version>
   </properties>
 
