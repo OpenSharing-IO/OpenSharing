@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - client/java/**
+      - client/test-fixtures/**
       - .github/workflows/client-java.yml
       - LICENSE
   push:
     branches: [main]
     paths:
       - client/java/**
+      - client/test-fixtures/**
       - .github/workflows/client-java.yml
       - LICENSE
   workflow_dispatch:
