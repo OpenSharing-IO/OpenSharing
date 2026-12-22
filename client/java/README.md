@@ -1,8 +1,8 @@
 # OpenSharing Java client
 
 Java 17, Maven 3.9+. Public types are in `io.opensharing.client`.
-Currently provides the value types, options, and errors for issue [#253].
-Profile loading and server operations follow in separate changes.
+Provides value types, options, errors, and internal profile loading for issue [#253].
+The public client and server operations follow in separate changes.
 
 From the repository root:
 
