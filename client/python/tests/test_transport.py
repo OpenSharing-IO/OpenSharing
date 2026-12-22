@@ -1,6 +1,6 @@
 import socket
 import traceback
-from unittest.mock import DEFAULT, Mock, call, patch
+from unittest.mock import DEFAULT, Mock, PropertyMock, call, patch
 
 import pytest
 import requests
@@ -8,6 +8,162 @@ import requests
 from opensharing import ClientOptions, OpenSharingError
 from opensharing._internal.profile import Profile
 from opensharing._internal.transport import Transport
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.ConnectionError("TEST_ONLY_TOKEN"),
+        requests.exceptions.ChunkedEncodingError("TEST_ONLY_TOKEN"),
+        OSError("TEST_ONLY_TOKEN"),
+    ],
+)
+def test_other_network_io_failure_does_not_retry(error):
+    with requests.Session() as session:
+        session.send = Mock(side_effect=error)
+        sleep = Mock()
+        transport = Transport(
+            Profile(1, "https://provider.example", "TEST_ONLY_TOKEN"),
+            ClientOptions(),
+            session_factory=lambda: session,
+            sleep=sleep,
+        )
+        with pytest.raises(OpenSharingError) as caught:
+            transport.get(["shares"], {}, lambda value: value)
+        assert caught.value.code == "NETWORK_ERROR"
+        assert caught.value.http_status is None
+        assert caught.value.server_error_code is None
+        assert "TEST_ONLY_TOKEN" not in str(caught.value)
+        assert session.send.call_count == 1
+        sleep.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "status,attempts,code",
+    [
+        (200, 1, "NETWORK_ERROR"),
+        (403, 1, "SERVER_ERROR"),
+        (503, 4, "SERVER_ERROR"),
+    ],
+)
+def test_other_body_io_failure_preserves_status_policy(status, attempts, code):
+    with requests.Session() as session:
+        responses = []
+        for _ in range(attempts):
+            result = Mock(spec=requests.Response, status_code=status)
+            type(result).content = PropertyMock(
+                side_effect=requests.exceptions.ChunkedEncodingError("TEST_ONLY_TOKEN")
+            )
+            responses.append(result)
+        session.send = Mock(side_effect=responses)
+        sleep = Mock()
+        transport = Transport(
+            Profile(1, "https://provider.example", "TEST_ONLY_TOKEN"),
+            ClientOptions(),
+            session_factory=lambda: session,
+            sleep=sleep,
+        )
+        with pytest.raises(OpenSharingError) as caught:
+            transport.get(["shares"], {}, lambda value: value)
+        error = caught.value
+        assert (error.code, error.http_status, error.server_error_code) == (
+            code,
+            status,
+            None,
+        )
+        assert "TEST_ONLY_TOKEN" not in str(error)
+        assert session.send.call_count == attempts
+        assert sleep.call_args_list == [call(1), call(2), call(4)][: attempts - 1]
+        for result in responses:
+            result.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "failure,expected",
+    [
+        (None, "CLIENT_ERROR"),
+        ("invalid", "INVALID_RESPONSE"),
+        ("server", "SERVER_ERROR"),
+        ("cancel", KeyboardInterrupt),
+    ],
+)
+def test_response_cleanup_failure_preserves_primary_failure(failure, expected):
+    with requests.Session() as session:
+        status = 403 if failure == "server" else 200
+        result = Mock(spec=requests.Response, status_code=status, content=b"{}")
+        result.close.side_effect = OSError("TEST_ONLY_TOKEN")
+        session.send = Mock(return_value=result)
+        sleep = Mock()
+        transport = Transport(
+            Profile(1, "https://provider.example", "TEST_ONLY_TOKEN"),
+            ClientOptions(),
+            session_factory=lambda: session,
+            sleep=sleep,
+        )
+        original = (
+            KeyboardInterrupt()
+            if failure == "cancel"
+            else OpenSharingError("INVALID_RESPONSE", "Invalid response.")
+        )
+
+        def decode(value):
+            if failure in ("invalid", "cancel"):
+                raise original
+            return value
+
+        with pytest.raises(
+            KeyboardInterrupt if failure == "cancel" else OpenSharingError
+        ) as caught:
+            transport.get(["shares"], {}, decode)
+        if failure == "cancel":
+            assert caught.value is original
+        else:
+            assert caught.value.code == expected
+            assert "TEST_ONLY_TOKEN" not in str(caught.value)
+        assert session.send.call_count == 1
+        result.close.assert_called_once_with()
+        sleep.assert_not_called()
+
+
+def test_cleanup_failure_does_not_change_retry_policy():
+    with requests.Session() as session:
+        failed = Mock(spec=requests.Response, status_code=503, content=b"{}")
+        failed.close.side_effect = OSError("TEST_ONLY_TOKEN")
+        success = Mock(spec=requests.Response, status_code=200, content=b"{}")
+        session.send = Mock(side_effect=[failed, success])
+        sleep = Mock()
+        transport = Transport(
+            Profile(1, "https://provider.example", "TEST_ONLY_TOKEN"),
+            ClientOptions(),
+            session_factory=lambda: session,
+            sleep=sleep,
+        )
+        assert transport.get(["shares"], {}, lambda value: value) == {}
+        assert session.send.call_count == 2
+        sleep.assert_called_once_with(1)
+        failed.close.assert_called_once_with()
+        success.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TypeError("programming error"),
+        requests.exceptions.InvalidHeader("invalid header"),
+    ],
+)
+def test_programming_and_request_setup_errors_are_not_network_fallback(error):
+    with requests.Session() as session:
+        session.send = Mock(side_effect=error)
+        transport = Transport(
+            Profile(1, "https://provider.example", "TEST_ONLY_TOKEN"),
+            ClientOptions(),
+            session_factory=lambda: session,
+        )
+        with pytest.raises(type(error)) as caught:
+            transport.get(["shares"], {}, lambda value: value)
+        assert caught.value is error
+        assert session.send.call_count == 1
 
 
 def test_failed_close_is_safe_and_cleanup_retries_only_on_explicit_close():
