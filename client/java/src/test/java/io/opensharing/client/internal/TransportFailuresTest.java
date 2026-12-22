@@ -34,6 +34,64 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 class TransportFailuresTest {
+  @Test
+  void sessionSetupFailureIsSafeAndOnlyLaterCallRetriesSetup() {
+    AtomicInteger creations = new AtomicInteger();
+    List<Integer> waits = new ArrayList<>();
+    Response response = new Response(200, "{}", false);
+    try (Transport transport =
+        new Transport(
+            PROFILE,
+            ClientOptions.builder().build(),
+            () -> {
+              if (creations.incrementAndGet() == 1) {
+                throw new org.apache.http.ssl.SSLInitializationException("TEST_ONLY_TOKEN", null);
+              }
+              return client(request -> response);
+            },
+            Clock.systemUTC(),
+            waits::add)) {
+      OpenSharingException error =
+          assertThrows(
+              OpenSharingException.class,
+              () -> transport.get(List.of("shares"), Map.of(), value -> value));
+      assertEquals("CLIENT_ERROR", error.getCode());
+      assertNull(error.getHttpStatus());
+      assertSafe(error);
+      assertEquals(1, creations.get());
+      assertEquals(0, response.closes);
+      assertEquals(List.of(), waits);
+      assertEquals("{}", transport.get(List.of("shares"), Map.of(), value -> value).toString());
+      assertEquals(2, creations.get());
+      assertEquals(1, response.closes);
+    }
+  }
+
+  @Test
+  void programmingAndFatalSetupFailuresRemainNative() {
+    for (Throwable original :
+        List.of(
+            new IllegalArgumentException("programming error"),
+            new OutOfMemoryError("allocation failed"))) {
+      try (Transport transport =
+          new Transport(
+              PROFILE,
+              ClientOptions.builder().build(),
+              () -> {
+                if (original instanceof RuntimeException runtime) throw runtime;
+                throw (Error) original;
+              },
+              Clock.systemUTC(),
+              seconds -> org.junit.jupiter.api.Assertions.fail("Must not retry setup"))) {
+        assertSame(
+            original,
+            assertThrows(
+                original.getClass(),
+                () -> transport.get(List.of("shares"), Map.of(), value -> value)));
+      }
+    }
+  }
+
   private static final Profile PROFILE =
       new Profile(1, "https://provider.example", "TEST_ONLY_TOKEN", null, null);
 
@@ -209,34 +267,37 @@ class TransportFailuresTest {
     CloseableHttpResponse execute(HttpRequest request) throws IOException;
   }
 
-  @SuppressWarnings("deprecation")
   private static Transport transport(Exchange exchange, List<Integer> waits) {
     return new Transport(
         PROFILE,
         ClientOptions.builder().build(),
-        () ->
-            new CloseableHttpClient() {
-              @Override
-              protected CloseableHttpResponse doExecute(
-                  HttpHost host, HttpRequest request, HttpContext context) throws IOException {
-                return exchange.execute(request);
-              }
-
-              @Override
-              public void close() {}
-
-              @Override
-              public HttpParams getParams() {
-                throw new UnsupportedOperationException();
-              }
-
-              @Override
-              public ClientConnectionManager getConnectionManager() {
-                throw new UnsupportedOperationException();
-              }
-            },
+        () -> client(exchange),
         Clock.systemUTC(),
         waits::add);
+  }
+
+  @SuppressWarnings("deprecation")
+  private static CloseableHttpClient client(Exchange exchange) {
+    return new CloseableHttpClient() {
+      @Override
+      protected CloseableHttpResponse doExecute(
+          HttpHost host, HttpRequest request, HttpContext context) throws IOException {
+        return exchange.execute(request);
+      }
+
+      @Override
+      public void close() {}
+
+      @Override
+      public HttpParams getParams() {
+        throw new UnsupportedOperationException();
+      }
+
+      @Override
+      public ClientConnectionManager getConnectionManager() {
+        throw new UnsupportedOperationException();
+      }
+    };
   }
 
   private static final class Response extends BasicHttpResponse implements CloseableHttpResponse {
