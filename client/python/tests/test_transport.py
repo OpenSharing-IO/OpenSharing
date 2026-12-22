@@ -10,6 +10,52 @@ from opensharing._internal.profile import Profile
 from opensharing._internal.transport import Transport
 
 
+@pytest.mark.parametrize("token", ["TEST_ONLY_TOKEN\n", "TEST_ONLY_TOKEN\r"])
+def test_invalid_auth_header_is_safely_rejected_before_send(token):
+    with requests.Session() as session:
+        session.send = Mock()
+        sleep = Mock()
+        transport = Transport(
+            Profile(1, "https://provider.example", token),
+            ClientOptions(),
+            session_factory=lambda: session,
+            sleep=sleep,
+        )
+        with pytest.raises(OpenSharingError) as caught:
+            transport.get(["shares"], {}, lambda value: value)
+        error = caught.value
+        assert error.code == "CLIENT_ERROR"
+        assert error.http_status is None
+        assert "TEST_ONLY_TOKEN" not in str(error)
+        assert error.__suppress_context__
+        session.send.assert_not_called()
+        sleep.assert_not_called()
+
+
+def test_header_encoding_error_does_not_leak_header_value():
+    with requests.Session() as session:
+        header = "Bearer TEST_ONLY_TOKEN\u2603"
+        session.send = Mock(
+            side_effect=UnicodeEncodeError(
+                "latin-1", header, len(header) - 1, len(header), "cannot encode"
+            )
+        )
+        sleep = Mock()
+        transport = Transport(
+            Profile(1, "https://provider.example", "TEST_ONLY_TOKEN"),
+            ClientOptions(),
+            session_factory=lambda: session,
+            sleep=sleep,
+        )
+        with pytest.raises(OpenSharingError) as caught:
+            transport.get(["shares"], {}, lambda value: value)
+        assert caught.value.code == "CLIENT_ERROR"
+        assert "TEST_ONLY_TOKEN" not in str(caught.value)
+        assert caught.value.__suppress_context__
+        assert session.send.call_count == 1
+        sleep.assert_not_called()
+
+
 def test_session_setup_failure_is_safe_and_only_later_call_retries_setup():
     with requests.Session() as session:
         session.send = Mock(
@@ -199,10 +245,9 @@ def test_cleanup_failure_does_not_change_retry_policy():
     "error",
     [
         TypeError("programming error"),
-        requests.exceptions.InvalidHeader("invalid header"),
     ],
 )
-def test_programming_and_request_setup_errors_are_not_network_fallback(error):
+def test_programming_errors_are_not_network_fallback(error):
     with requests.Session() as session:
         session.send = Mock(side_effect=error)
         transport = Transport(
