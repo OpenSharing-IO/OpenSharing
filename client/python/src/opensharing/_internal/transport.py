@@ -97,6 +97,17 @@ class Transport:
                     return decode(data)
                 failure = self._server_error(status, body)
                 retry = status == 429 or 500 <= status <= 599
+            except (
+                requests.exceptions.InvalidHeader,
+                requests.exceptions.InvalidURL,
+                requests.exceptions.InvalidSchema,
+                requests.exceptions.MissingSchema,
+                UnicodeEncodeError,
+            ):
+                failure = OpenSharingError(
+                    "CLIENT_ERROR", "Failed to construct OpenSharing HTTP request."
+                )
+                raise failure from None
             except (requests.RequestException, OSError) as error:
                 failure = error
                 if isinstance(error, requests.RequestException) and not isinstance(
