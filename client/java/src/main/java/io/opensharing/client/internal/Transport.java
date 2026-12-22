@@ -80,10 +80,18 @@ public final class Transport implements AutoCloseable {
     for (int attempt = 0; attempt < 4; attempt++) {
       checkExpiration();
       if (client == null) client = createClient();
+      String token = profile.bearerToken();
+      if (token.indexOf('\r') >= 0
+          || token.indexOf('\n') >= 0
+          || !StandardCharsets.ISO_8859_1.newEncoder().canEncode(token)) {
+        throw new OpenSharingException(
+            "CLIENT_ERROR", "Failed to construct OpenSharing HTTP request.");
+      }
       HttpGet request = new HttpGet(uri);
-      request.setHeader("Authorization", "Bearer " + profile.bearerToken());
+      request.setHeader("Authorization", "Bearer " + token);
       request.setConfig(
           RequestConfig.custom()
+              .setNormalizeUri(false)
               .setConnectTimeout(options.connectTimeoutSeconds() * 1000)
               .setSocketTimeout(options.readTimeoutSeconds() * 1000)
               .build());
