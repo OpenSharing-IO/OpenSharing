@@ -7,6 +7,7 @@ import io.opensharing.client.ClientOptions;
 import io.opensharing.client.OpenSharingException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.net.ConnectException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
@@ -28,6 +29,7 @@ import org.apache.http.client.utils.URLEncodedUtils;
 import org.apache.http.conn.ConnectTimeoutException;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClients;
+import org.apache.http.ssl.SSLInitializationException;
 
 public final class Transport implements AutoCloseable {
   private static final ObjectMapper JSON =
@@ -77,7 +79,7 @@ public final class Transport implements AutoCloseable {
     URI uri = URI.create(profile.endpoint() + path + suffix);
     for (int attempt = 0; attempt < 4; attempt++) {
       checkExpiration();
-      if (client == null) client = factory.get();
+      if (client == null) client = createClient();
       HttpGet request = new HttpGet(uri);
       request.setHeader("Authorization", "Bearer " + profile.bearerToken());
       request.setConfig(
@@ -171,6 +173,15 @@ public final class Transport implements AutoCloseable {
   private static CancellationException cancelled() {
     Thread.currentThread().interrupt();
     return new CancellationException("OpenSharing request cancelled.");
+  }
+
+  private CloseableHttpClient createClient() {
+    try {
+      return factory.get();
+    } catch (SSLInitializationException | UncheckedIOException e) {
+      throw new OpenSharingException(
+          "CLIENT_ERROR", "Failed to initialize OpenSharing HTTP client.");
+    }
   }
 
   private void checkExpiration() {
