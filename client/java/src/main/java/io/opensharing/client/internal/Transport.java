@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opensharing.client.ClientOptions;
 import io.opensharing.client.OpenSharingException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
@@ -27,7 +28,6 @@ import org.apache.http.client.utils.URLEncodedUtils;
 import org.apache.http.conn.ConnectTimeoutException;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClients;
-import org.apache.http.util.EntityUtils;
 
 public final class Transport implements AutoCloseable {
   private static final ObjectMapper JSON =
@@ -66,8 +66,7 @@ public final class Transport implements AutoCloseable {
     this.sleeper = sleeper;
   }
 
-  public <T> T get(List<String> segments, Map<String, String> query, Function<JsonNode, T> decode)
-      throws IOException {
+  public <T> T get(List<String> segments, Map<String, String> query, Function<JsonNode, T> decode) {
     String path = new URIBuilder().setPathSegments(segments).toString();
     URIBuilder parameters = new URIBuilder();
     query.forEach(parameters::addParameter);
@@ -90,43 +89,53 @@ public final class Transport implements AutoCloseable {
       boolean retry;
       OpenSharingException failure;
       checkExpiration();
-      try (CloseableHttpResponse response = client.execute(request)) {
-        status = response.getStatusLine().getStatusCode();
-        byte[] body =
-            response.getEntity() == null
-                ? new byte[0]
-                : EntityUtils.toByteArray(response.getEntity());
-        if (status == 200) {
-          JsonNode data;
-          try {
-            data = JSON.readTree(body);
-          } catch (IOException e) {
-            throw new OpenSharingException(
-                "INVALID_RESPONSE", "Invalid OpenSharing response.", null, 200, null);
+      CloseableHttpResponse response = null;
+      InputStream input = null;
+      Throwable primary = null;
+      try {
+        try {
+          response = client.execute(request);
+          status = response.getStatusLine().getStatusCode();
+          input = response.getEntity() == null ? null : response.getEntity().getContent();
+          byte[] body = input == null ? new byte[0] : input.readAllBytes();
+          if (status == 200) {
+            JsonNode data;
+            try {
+              data = JSON.readTree(body);
+            } catch (IOException e) {
+              throw new OpenSharingException(
+                  "INVALID_RESPONSE", "Invalid OpenSharing response.", null, 200, null);
+            }
+            return decode.apply(data);
           }
-          return decode.apply(data);
-        }
-        failure = serverError(status, body);
-        retry = retryable(status);
-      } catch (IOException e) {
-        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-          if (cause instanceof InterruptedException) throw cancelled();
-        }
-        if (status != null && status != 200) {
-          failure = serverError(status, null);
+          failure = serverError(status, body);
           retry = retryable(status);
-        } else {
-          String kind = networkKind(e);
-          if (kind == null) throw e;
-          failure =
-              new OpenSharingException(
-                  "NETWORK_ERROR", "OpenSharing " + kind + ".", null, status, null);
-          retry =
-              kind.equals("connection timed out")
-                  || kind.equals("read timed out")
-                  || kind.equals("connection reset")
-                  || kind.equals("DNS resolution failed");
+        } catch (IOException e) {
+          for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof InterruptedException) throw cancelled();
+          }
+          if (status != null && status != 200) {
+            failure = serverError(status, null);
+            retry = retryable(status);
+          } else {
+            String kind = networkKind(e);
+            if (kind == null) kind = "network I/O failed";
+            failure =
+                new OpenSharingException(
+                    "NETWORK_ERROR", "OpenSharing " + kind + ".", null, status, null);
+            retry =
+                kind.equals("connection timed out")
+                    || kind.equals("read timed out")
+                    || kind.equals("connection reset")
+                    || kind.equals("DNS resolution failed");
+          }
         }
+        primary = failure;
+      } catch (RuntimeException | Error e) {
+        primary = e;
+        throw e;
+      } finally {
+        release(input, response, primary);
       }
       if (!retry || attempt == 3) throw failure;
       try {
@@ -136,6 +145,27 @@ public final class Transport implements AutoCloseable {
       }
     }
     throw new AssertionError("unreachable");
+  }
+
+  private static void release(
+      InputStream input, CloseableHttpResponse response, Throwable primary) {
+    boolean failed = false;
+    try {
+      if (input != null) input.close();
+    } catch (IOException e) {
+      failed = true;
+    }
+    try {
+      if (response != null) response.close();
+    } catch (IOException e) {
+      failed = true;
+    }
+    if (failed) {
+      OpenSharingException cleanup =
+          new OpenSharingException("CLIENT_ERROR", "Failed to release OpenSharing response.");
+      if (primary == null) throw cleanup;
+      primary.addSuppressed(cleanup);
+    }
   }
 
   private static CancellationException cancelled() {
