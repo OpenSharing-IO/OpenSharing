@@ -108,6 +108,28 @@ public final class PolarisCatalogConnector implements CatalogConnector {
     this.clock = clock;
   }
 
+  /**
+   * A connector to the Polaris {@code config} names, which has already tried the server's token.
+   * Polaris issues a token for a scope whose role the principal doesn't hold, and rejects it only
+   * when it's used, so a server whose token Polaris won't accept fails to start rather than on its
+   * first request.
+   */
+  public static PolarisCatalogConnector create(PolarisConfig config) {
+    PolarisClient polaris = new PolarisClient(config.uri(), config.realm());
+    Clock clock = Clock.systemUTC();
+    PolarisAccessToken token =
+        new PolarisAccessToken(
+            polaris, config.clientId(), config.clientSecret(), config.scope(), clock);
+    PolarisCatalogConnector connector =
+        new PolarisCatalogConnector(polaris, token, config.roles(), config.adminRole(), clock);
+    if (!connector.accepts(token.get())) {
+      throw new CatalogException(
+          "Polaris rejected the OpenSharing server's token: its principal must hold the principal"
+              + " role in catalog.polaris.scope");
+    }
+    return connector;
+  }
+
   @Override
   public String name() {
     return NAME;
