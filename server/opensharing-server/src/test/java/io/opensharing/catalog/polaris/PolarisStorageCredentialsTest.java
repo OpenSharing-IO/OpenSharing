@@ -79,6 +79,42 @@ class PolarisStorageCredentialsTest {
   }
 
   @Test
+  void mapsAnAdlsSasTokenByTheStorageAccountsHost() {
+    String prefix = "abfss://container@account.dfs.core.windows.net/sales/campaigns";
+
+    StorageCredentials minted =
+        PolarisStorageCredentials.from(
+            new Vended(
+                prefix,
+                Map.of(
+                    "adls.sas-token.account.dfs.core.windows.net", "sas-by-host",
+                    "adls.sas-token.account", "sas-by-name",
+                    "adls.sas-token", "sas-bare",
+                    "adls.account-name", "account",
+                    "adls.sas-token-expires-at-ms.account.dfs.core.windows.net", EXPIRES)),
+            Map.of());
+
+    assertEquals(CloudProvider.AZURE, minted.provider());
+    assertEquals(Map.of(StorageCredentials.SAS_TOKEN, "sas-by-host"), minted.credentials());
+    assertEquals(EXPIRATION, minted.expiration());
+  }
+
+  @Test
+  void mapsAGcsOAuthToken() {
+    StorageCredentials minted =
+        PolarisStorageCredentials.from(
+            new Vended(
+                "gs://bucket/sales/campaigns",
+                Map.of(
+                    "gcs.oauth2.token", "gcs-oauth-token", "gcs.oauth2.token-expires-at", EXPIRES)),
+            Map.of());
+
+    assertEquals(CloudProvider.GCP, minted.provider());
+    assertEquals(Map.of(StorageCredentials.OAUTH_TOKEN, "gcs-oauth-token"), minted.credentials());
+    assertEquals(EXPIRATION, minted.expiration());
+  }
+
+  @Test
   void leavesTheExpirationUnsetWhenPolarisGivesNone() {
     Map<String, String> secrets = new HashMap<>(s3Secrets());
     secrets.remove("s3.session-token-expires-at-ms");
@@ -108,7 +144,7 @@ class PolarisStorageCredentialsTest {
     assertEquals(
         "Polaris returned credentials for '"
             + TABLE
-            + "' with no S3 secret; its properties are [oss.access-key]",
+            + "' with no S3, ADLS or GCS secret; its properties are [oss.access-key]",
         unknown.getMessage());
   }
 
