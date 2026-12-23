@@ -5,19 +5,30 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opensharing.catalog.polaris.FakePolaris.Reply;
 import io.opensharing.catalog.polaris.FakePolaris.Request;
+import io.opensharing.catalog.polaris.PolarisClient.LoadedTable;
+import io.opensharing.catalog.polaris.PolarisStorageCredentials.Vended;
 import io.opensharing.exception.CatalogException;
 import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class PolarisClientTest {
+
+  private static final String TABLE_PATH =
+      PolarisClient.CATALOG_API + "/sales/namespaces/eu%1Fmarketing/tables/campaigns";
+  private static final PolarisTableName TABLE =
+      PolarisTableName.parse("sales.eu.marketing.campaigns").orElseThrow();
 
   private static FakePolaris polaris;
   private final PolarisClient client = new PolarisClient(polaris.uri(), "acme");
@@ -71,6 +82,94 @@ class PolarisClientTest {
   }
 
   @Test
+  void loadsATableWithItsCredentialsAndReferencedSnapshotsOnly() {
+    polaris.on(
+        "GET",
+        TABLE_PATH,
+        Reply.ok(PolarisResponses.loadTableWithCredentials(PolarisResponses.metadata(), "key-id")));
+
+    LoadedTable table = client.loadTable(TABLE, "server-token", true, true);
+
+    Request request = polaris.requests().get(0);
+    assertEquals("snapshots=refs", request.query());
+    assertEquals("vended-credentials", request.header("x-iceberg-access-delegation"));
+    assertEquals("server-token", request.bearerToken());
+    assertEquals(PolarisResponses.METADATA_LOCATION, table.metadataLocation());
+    assertEquals(PolarisResponses.TABLE_UUID, table.uuid());
+    assertEquals(PolarisResponses.LOCATION, table.location());
+    assertEquals(Map.of("owner", "alice"), table.properties());
+    assertEquals("us-west-2", table.config().get("client.region"));
+    Vended credential = table.storageCredentials().get(0);
+    assertEquals(PolarisResponses.LOCATION, credential.prefix());
+    assertEquals("key-id", credential.config().get("s3.access-key-id"));
+  }
+
+  @Test
+  void loadsATableWithoutCredentialsOrTrimmedSnapshotsUnlessAsked() {
+    polaris.on(
+        "GET", TABLE_PATH, Reply.ok(PolarisResponses.loadTable(PolarisResponses.metadata())));
+
+    LoadedTable table = client.loadTable(TABLE, "server-token", false, false);
+
+    Request request = polaris.requests().get(0);
+    assertNull(request.query());
+    assertNull(request.header("x-iceberg-access-delegation"));
+    assertEquals(List.of(), table.storageCredentials());
+  }
+
+  @Test
+  void writesTheMetadataOutAsPolarisReturnedIt() throws Exception {
+    polaris.on(
+        "GET", TABLE_PATH, Reply.ok(PolarisResponses.loadTable(PolarisResponses.metadata())));
+
+    ObjectMapper json = new ObjectMapper();
+    assertEquals(
+        json.readTree(PolarisResponses.metadata()),
+        json.readTree(client.loadTable(TABLE, "server-token", false, false).metadataJson()));
+  }
+
+  @Test
+  void refusesALoadTableAnswerWithoutMetadata() {
+    polaris.on("GET", TABLE_PATH, Reply.ok("{\"metadata-location\": \"s3://b/m.json\"}"));
+
+    CatalogException missing =
+        assertThrows(
+            CatalogException.class, () -> client.loadTable(TABLE, "server-token", false, false));
+    assertFalse(missing instanceof PolarisException);
+  }
+
+  @Test
+  void leavesOutTheNullValuesOfALoadedTablesConfig() {
+    polaris.on(
+        "GET",
+        TABLE_PATH,
+        Reply.ok(
+            "{\"metadata-location\": \"s3://b/m.json\", \"metadata\": {},"
+                + " \"config\": {\"client.region\": null, \"s3.endpoint\": \"https://s3\"}}"));
+
+    assertEquals(
+        Map.of("s3.endpoint", "https://s3"),
+        client.loadTable(TABLE, "server-token", false, false).config());
+  }
+
+  @Test
+  void reportsAnErrorWithPolarisStatusAndType() {
+    polaris.on("GET", TABLE_PATH, Reply.error(404, "NoSuchTableException"));
+
+    PolarisException missing =
+        assertThrows(
+            PolarisException.class, () -> client.loadTable(TABLE, "server-token", false, false));
+
+    assertEquals(404, missing.status());
+    assertEquals("NoSuchTableException", missing.errorType());
+    assertEquals(
+        "Polaris answered GET "
+            + TABLE_PATH
+            + " with 404 NoSuchTableException: NoSuchTableException from the fake",
+        missing.getMessage());
+  }
+
+  @Test
   void sendsNoRealmWithoutOne() {
     polaris.on("POST", PolarisClient.TOKEN_PATH, Reply.ok(PolarisResponses.token("t1", 3600)));
 
@@ -91,9 +190,18 @@ class PolarisClientTest {
   }
 
   @Test
-  void printsATokenWithoutItsValue() {
+  void printsTokensAndTablesWithoutTheirSecrets() {
     assertEquals(
         "AccessToken[redacted, expiresIn=PT1M]",
         new PolarisClient.AccessToken("live-token", Duration.ofMinutes(1)).toString());
+    polaris.on(
+        "GET",
+        TABLE_PATH,
+        Reply.ok(PolarisResponses.loadTableWithCredentials(PolarisResponses.metadata(), "key-id")));
+
+    String table = client.loadTable(TABLE, "server-token", true, false).toString();
+
+    assertFalse(table.contains("secret-of-key-id"), table);
+    assertTrue(table.contains("s3.secret-access-key"), table);
   }
 }
