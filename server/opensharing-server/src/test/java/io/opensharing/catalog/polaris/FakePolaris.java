@@ -1,0 +1,141 @@
+package io.opensharing.catalog.polaris;
+
+import com.linecorp.armeria.common.AggregatedHttpRequest;
+import com.linecorp.armeria.common.HttpResponse;
+import com.linecorp.armeria.common.HttpStatus;
+import com.linecorp.armeria.common.MediaType;
+import com.linecorp.armeria.common.QueryParams;
+import com.linecorp.armeria.server.Server;
+import java.net.URI;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
+
+/**
+ * A server that answers the Polaris requests a test sets up, and records every request. A test
+ * class starts one and resets it before each test, since stopping a server takes seconds.
+ */
+final class FakePolaris implements AutoCloseable {
+
+  /** A request as the fake received it, with its path still percent-encoded. */
+  record Request(
+      String method, String path, String query, Map<String, String> headers, String body) {
+
+    String header(String name) {
+      return headers.get(name.toLowerCase(Locale.ROOT));
+    }
+
+    /** The token in the request's {@code Authorization: Bearer} header, or null. */
+    String bearerToken() {
+      String authorization = header("authorization");
+      return authorization != null && authorization.startsWith("Bearer ")
+          ? authorization.substring("Bearer ".length())
+          : null;
+    }
+
+    /** The request's form-encoded body. */
+    QueryParams form() {
+      return QueryParams.fromQueryString(body);
+    }
+  }
+
+  /** What the fake answers a request with. */
+  record Reply(int status, String json) {
+
+    static Reply ok(String json) {
+      return new Reply(200, json);
+    }
+
+    /** An error in the Iceberg REST error model, which Polaris's REST APIs answer with. */
+    static Reply error(int status, String type) {
+      return new Reply(
+          status,
+          "{\"error\": {\"message\": \"%s from the fake\", \"type\": \"%s\", \"code\": %d}}"
+              .formatted(type, type, status));
+    }
+
+    /** An OAuth error, which Polaris's token endpoint answers with. */
+    static Reply oauthError(int status, String error) {
+      return new Reply(
+          status,
+          "{\"error\": \"%s\", \"error_description\": \"%s from the fake\"}"
+              .formatted(error, error));
+    }
+  }
+
+  private final Map<String, Function<Request, Reply>> routes = new ConcurrentHashMap<>();
+  private final List<Request> requests = new CopyOnWriteArrayList<>();
+  private final Server server;
+
+  FakePolaris() {
+    server =
+        Server.builder()
+            .http(0)
+            .serviceUnder(
+                "/", (ctx, req) -> HttpResponse.of(req.aggregate().thenApply(this::answer)))
+            .build();
+    server.start().join();
+  }
+
+  /** Forgets every answer set up and every request received, for the next test. */
+  void reset() {
+    routes.clear();
+    requests.clear();
+  }
+
+  URI uri() {
+    return URI.create("http://127.0.0.1:" + server.activeLocalPort());
+  }
+
+  /** Answers {@code method} requests for {@code path}, percent-encoded, with {@code handler}. */
+  FakePolaris on(String method, String path, Function<Request, Reply> handler) {
+    routes.put(method + " " + path, handler);
+    return this;
+  }
+
+  FakePolaris on(String method, String path, Reply reply) {
+    return on(method, path, request -> reply);
+  }
+
+  List<Request> requests() {
+    return List.copyOf(requests);
+  }
+
+  List<Request> requests(String method, String path) {
+    return requests.stream()
+        .filter(request -> request.method().equals(method) && request.path().equals(path))
+        .toList();
+  }
+
+  private HttpResponse answer(AggregatedHttpRequest received) {
+    String target = received.path();
+    int query = target.indexOf('?');
+    Map<String, String> headers = new HashMap<>();
+    received.headers().forEach((name, value) -> headers.put(name.toString(), value));
+    Request request =
+        new Request(
+            received.method().name(),
+            query < 0 ? target : target.substring(0, query),
+            query < 0 ? null : target.substring(query + 1),
+            Map.copyOf(headers),
+            received.contentUtf8());
+    requests.add(request);
+    Function<Request, Reply> handler = routes.get(request.method() + " " + request.path());
+    // An unexpected status, so a request no test set up fails loudly rather than looking like an
+    // answer Polaris could give.
+    Reply reply =
+        handler == null
+            ? new Reply(418, "{\"error\": \"no fake answer for " + request.path() + "\"}")
+            : handler.apply(request);
+    return HttpResponse.of(HttpStatus.valueOf(reply.status()), MediaType.JSON_UTF_8, reply.json());
+  }
+
+  @Override
+  public void close() {
+    server.stop().join();
+  }
+}
