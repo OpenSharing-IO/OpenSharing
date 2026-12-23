@@ -30,7 +30,18 @@ public class ServerProperties {
     ACTIVATION_BASE_PATH("activation.base-path", "/api/1.0/opensharing/activations"),
     PROTOCOL_BASE_PATH("protocol.base-path", "/api/1.0/opensharing"),
     CATALOG_TYPE("catalog.type", "local"),
-    LOCAL_CATALOG_FILE("catalog.local.file", "classpath:local-catalog.yml");
+    LOCAL_CATALOG_FILE("catalog.local.file", "classpath:local-catalog.yml"),
+    POLARIS_URI("catalog.polaris.uri", null),
+    POLARIS_REALM("catalog.polaris.realm", null),
+    POLARIS_CLIENT_ID("catalog.polaris.client-id", null),
+    POLARIS_CLIENT_SECRET("catalog.polaris.client-secret", null),
+    POLARIS_SCOPE("catalog.polaris.scope", null),
+    POLARIS_PROVIDER_ROLE("catalog.polaris.roles.provider", null),
+    POLARIS_CREATE_SHARE_ROLE("catalog.polaris.roles.create-share", null),
+    POLARIS_CREATE_RECIPIENT_ROLE("catalog.polaris.roles.create-recipient", null),
+    POLARIS_USE_SHARE_ROLE("catalog.polaris.roles.use-share", null),
+    POLARIS_USE_RECIPIENT_ROLE("catalog.polaris.roles.use-recipient", null),
+    POLARIS_ADMIN_ROLE("catalog.polaris.roles.admin", "service_admin");
 
     private final String key;
     private final String defaultValue;
@@ -38,6 +49,11 @@ public class ServerProperties {
     Property(String key, String defaultValue) {
       this.key = key;
       this.defaultValue = defaultValue;
+    }
+
+    /** The key in {@code server.properties}, such as {@code server.port}. */
+    public String key() {
+      return key;
     }
   }
 
@@ -58,7 +74,11 @@ public class ServerProperties {
     this(values, System.getenv());
   }
 
-  ServerProperties(Properties values, Map<String, String> env) {
+  /**
+   * Settings read from {@code values} and {@code env} instead of {@code server.properties} and
+   * the process's environment, so a test isn't affected by the machine it runs on.
+   */
+  public ServerProperties(Properties values, Map<String, String> env) {
     properties.putAll(values);
     dropBlankValues();
     this.env = env;
