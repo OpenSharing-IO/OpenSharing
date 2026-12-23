@@ -31,6 +31,8 @@ resource ownership, and Delta concurrency remain deferred.
 
 The contract and conformance cases define behavior independently of the current
 implementation. Short rationale accompanies rules with compatibility implications.
+Wire-format decisions follow the OpenSharing protocol. The reference server
+provides compatibility evidence.
 
 ## Public models
 
@@ -637,6 +639,8 @@ The creation-case proposal label is retained from the working draft; accepted pr
 | C35 | Repeat a key inside an unknown nested object, including an escaped spelling of the same decoded key | `INVALID_JSON`. |
 | C36 | Catch any initialization failure | Public base exception exposes the expected `code` and `field`. |
 | C37 | Exercise each SDK validation failure above | SDK message matches its fixed template; native diagnostic wording is not asserted. |
+| C38 | Expiration omits seconds, omits the time, or uses an offset such as `+0200` | `INVALID_PROFILE`, field=`expirationTime`; outside the protocol timestamp format. |
+| C39 | A valid timestamp's offset moves its UTC value outside years 1–9999 | Accept; retain exact UTC seconds and fraction without overflow. |
 
 ### Share-list arguments
 
@@ -725,6 +729,7 @@ Use injected clocks, sleepers, and failure outcomes; no real backoff waits. Test
 | T15 | Observe HTTP-library retry configuration and outgoing attempts | Automatic library retries disabled; transport's attempt count matches actual dispatches. |
 | T16 | First attempt succeeds | 1 attempt; no retry wait. |
 | T17 | No declared expiration; first attempt delivers data within the read inactivity limit for 10 minutes, then encounters a connection reset; second attempt succeeds | 2 attempts; one 1-second wait; elapsed time alone does not prevent the retry. |
+| T18 | Clock fraction is `.123456`, expiration in the same UTC second is `.123456000000000001`, then the clock advances past expiry | First call dispatches; later call fails locally with `PROFILE_TOKEN_EXPIRED` and sends no additional request. |
 | T18 | Operational session creation failure, then a later explicit operation | First call: `CLIENT_ERROR`, no request/backoff, session uninitialized. Second call may initialize and send normally. |
 | T19 | Programming or process-fatal failure during session creation | Original native failure propagates; no request/backoff. |
 | T20 | Operational request-setup failure contains credentials in native diagnostics | `CLIENT_ERROR`; no retry or unsafe native text/causes; no request sent for an invalid authentication header. |
