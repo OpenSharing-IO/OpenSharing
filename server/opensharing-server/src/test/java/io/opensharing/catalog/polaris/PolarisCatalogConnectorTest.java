@@ -28,6 +28,7 @@ import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.UnsupportedAssetTypeException;
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -82,7 +83,10 @@ class PolarisCatalogConnectorTest {
                 "client-id",
                 "client-secret",
                 "PRINCIPAL_ROLE:opensharing_reader",
-                Clock.systemUTC()));
+                Clock.systemUTC()),
+            Map.of(),
+            "service_admin",
+            Clock.systemUTC());
   }
 
   @Test

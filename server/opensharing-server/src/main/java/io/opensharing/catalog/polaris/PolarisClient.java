@@ -35,6 +35,8 @@ final class PolarisClient {
   private static final String REALM_HEADER = "Polaris-Realm";
   private static final String ACCESS_DELEGATION = "X-Iceberg-Access-Delegation";
   private static final String VENDED_CREDENTIALS = "vended-credentials";
+  private static final String TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange";
+  private static final String ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
   private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
   private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -71,6 +73,27 @@ final class PolarisClient {
                 .build(),
             "POST " + TOKEN_PATH);
     return accessToken(requireOk(response, "POST " + TOKEN_PATH));
+  }
+
+  /**
+   * {@code token} exchanged for one scoped to {@code scope}. Polaris refuses, with a 400 or 401, a
+   * scope the token doesn't cover, and a token it no longer accepts for exchange.
+   */
+  String exchange(String token, String scope) {
+    HttpResponse<String> response =
+        send(
+            // Polaris answers an exchange only with an Authorization header, which an Iceberg
+            // client sends with the token it holds.
+            tokenRequest(
+                    form(
+                        "grant_type", TOKEN_EXCHANGE,
+                        "subject_token", token,
+                        "subject_token_type", ACCESS_TOKEN_TYPE,
+                        "scope", scope))
+                .header("Authorization", "Bearer " + token)
+                .build(),
+            "POST " + TOKEN_PATH);
+    return accessToken(requireOk(response, "POST " + TOKEN_PATH)).value();
   }
 
   /**

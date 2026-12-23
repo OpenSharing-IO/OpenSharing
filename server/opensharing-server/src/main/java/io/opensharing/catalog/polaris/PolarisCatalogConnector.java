@@ -3,6 +3,7 @@ package io.opensharing.catalog.polaris;
 import io.opensharing.asset.table.StorageLocations;
 import io.opensharing.auth.AuthContext;
 import io.opensharing.auth.Privilege;
+import io.opensharing.auth.TokenHashes;
 import io.opensharing.auth.UserContext;
 import io.opensharing.catalog.Asset;
 import io.opensharing.catalog.AssetLocation;
@@ -21,8 +22,13 @@ import io.opensharing.exception.CatalogAuthenticationException;
 import io.opensharing.exception.CatalogAuthorizationException;
 import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.UnsupportedAssetTypeException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -40,10 +46,17 @@ import org.slf4j.LoggerFactory;
  * role can only read: Polaris vends credentials that can write to a token whose roles may write,
  * and the connector can't see the role's grants, so the role must hold neither {@code
  * TABLE_WRITE_DATA} nor {@code CATALOG_MANAGE_CONTENT}.
+ *
+ * <p>Polaris has no sharing privileges, so each maps to membership in the principal role
+ * configured for it. An admin of the catalog is a member of the configured admin role, and holds
+ * every privilege.
  */
 public final class PolarisCatalogConnector implements CatalogConnector {
 
   public static final String NAME = "polaris";
+
+  /** How long what Polaris says about a provider's token is reused. */
+  static final Duration CALLER_TTL = Duration.ofSeconds(30);
 
   private static final Logger log = LoggerFactory.getLogger(PolarisCatalogConnector.class);
 
@@ -64,12 +77,35 @@ public final class PolarisCatalogConnector implements CatalogConnector {
   /** How Polaris's authorizer names its refusal of a principal it authenticated. */
   private static final String FORBIDDEN = "ForbiddenException";
 
+  /** The most providers' tokens remembered at once. */
+  private static final int MAX_CALLERS = 1000;
+
   private final PolarisClient polaris;
   private final PolarisAccessToken serverToken;
+  private final Map<Privilege, String> roles;
+  private final String adminRole;
+  private final Clock clock;
 
-  PolarisCatalogConnector(PolarisClient polaris, PolarisAccessToken serverToken) {
+  /** Providers' tokens Polaris accepted, by the token's hash, least recently used first. */
+  private final Map<String, Caller> callers =
+      new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Caller> eldest) {
+          return size() > MAX_CALLERS;
+        }
+      };
+
+  PolarisCatalogConnector(
+      PolarisClient polaris,
+      PolarisAccessToken serverToken,
+      Map<Privilege, String> roles,
+      String adminRole,
+      Clock clock) {
     this.polaris = polaris;
     this.serverToken = serverToken;
+    this.roles = Map.copyOf(roles);
+    this.adminRole = adminRole;
+    this.clock = clock;
   }
 
   @Override
@@ -156,14 +192,46 @@ public final class PolarisCatalogConnector implements CatalogConnector {
 
   /**
    * The provider whose Polaris token {@code auth} carries, as Polaris knows them: their principal's
-   * id and name. Polaris has no sharing privileges, and none maps to a principal role yet, so every
-   * privilege is refused and no provider is an admin.
+   * id and name, and whether they're an admin of the catalog, a member of the admin role.
+   *
+   * <p>A {@code privilege} maps to the principal role configured for it. A principal can't list its
+   * own roles in Polaris, but Polaris accepts a token scoped to a role only when its principal
+   * holds the role. So membership is checked by exchanging the provider's token for one scoped to
+   * the role, and trying it. Polaris exchanges a token only for a scope it already covers, so the
+   * provider's token must be issued with {@code PRINCIPAL_ROLE:ALL} or a scope that includes the
+   * role.
+   *
+   * <p>What Polaris says about a token is reused for {@link #CALLER_TTL}, so a role revoked in
+   * Polaris takes effect within that long.
    */
   @Override
   public UserContext authorize(AuthContext auth, Privilege privilege) {
     String token = callerToken(auth);
     if (token == null) {
       throw new CatalogAuthenticationException("missing bearer token");
+    }
+    Caller caller = caller(token);
+    boolean admin = holds(caller, token, adminRole);
+    if (privilege != null && !admin && !holds(caller, token, roles.get(privilege))) {
+      throw new CatalogAuthorizationException(
+          "user '" + caller.claims().principalName() + "' does not hold " + privilege);
+    }
+    return new UserContext(
+        Long.toString(caller.claims().principalId()),
+        token,
+        caller.claims().principalName(),
+        admin);
+  }
+
+  /** The provider {@code token} names, once Polaris accepts it, as remembered or asked now. */
+  private Caller caller(String token) {
+    String key = TokenHashes.sha256(token);
+    Instant now = clock.instant();
+    synchronized (callers) {
+      Caller remembered = callers.get(key);
+      if (remembered != null && now.isBefore(remembered.until())) {
+        return remembered;
+      }
     }
     if (!accepts(token)) {
       throw new CatalogAuthenticationException("invalid bearer token");
@@ -175,12 +243,68 @@ public final class PolarisCatalogConnector implements CatalogConnector {
                 () ->
                     new CatalogAuthenticationException(
                         "the bearer token is not one Polaris issued, which names its principal"));
-    if (privilege != null) {
-      throw new CatalogAuthorizationException(
-          "user '" + claims.principalName() + "' does not hold " + privilege);
+    Instant until = now.plus(CALLER_TTL);
+    if (claims.expiresAt() != null && claims.expiresAt().isBefore(until)) {
+      until = claims.expiresAt();
     }
-    return new UserContext(
-        Long.toString(claims.principalId()), token, claims.principalName(), false);
+    Caller caller = new Caller(claims, until, new ConcurrentHashMap<>());
+    synchronized (callers) {
+      callers.put(key, caller);
+    }
+    return caller;
+  }
+
+  /**
+   * A provider's token Polaris accepted, until when that's reused, and whether it was found to hold
+   * each role it was checked for.
+   */
+  private record Caller(PolarisTokenClaims claims, Instant until, Map<String, Boolean> roles) {}
+
+  /**
+   * Whether {@code caller}, whose token is {@code token}, holds {@code role}, as found before or
+   * asked now. No one holds a role that isn't configured.
+   */
+  private boolean holds(Caller caller, String token, String role) {
+    if (role == null) {
+      return false;
+    }
+    Boolean known = caller.roles().get(role);
+    if (known == null) {
+      known = holdsRole(token, role);
+      caller.roles().put(role, known);
+    }
+    return known;
+  }
+
+  /**
+   * Whether {@code token}'s principal holds {@code role}: whether Polaris accepts {@code token}
+   * exchanged for one scoped to the role. The exchanged token must be scoped to that role alone,
+   * since a token scoped to all of a principal's roles would be accepted for anyone.
+   */
+  private boolean holdsRole(String token, String role) {
+    String scope = "PRINCIPAL_ROLE:" + role;
+    if (!PolarisAccessToken.isOneRole(scope)) {
+      return false;
+    }
+    String scoped;
+    try {
+      scoped = polaris.exchange(token, scope);
+    } catch (PolarisException refused) {
+      if (refused.status() != 400 && refused.status() != 401) {
+        throw refused;
+      }
+      log.debug(
+          "Polaris refused to exchange a provider's token for {}: {}", scope, refused.errorType());
+      return false;
+    }
+    if (!PolarisTokenClaims.of(scoped).map(claims -> scope.equals(claims.scope())).orElse(false)) {
+      log.warn(
+          "Polaris answered an exchange for {} with a token of another scope; the role is taken as"
+              + " not held",
+          scope);
+      return false;
+    }
+    return accepts(scoped);
   }
 
   /**
