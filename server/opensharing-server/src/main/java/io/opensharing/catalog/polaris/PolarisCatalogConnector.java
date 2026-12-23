@@ -22,6 +22,7 @@ import io.opensharing.exception.CatalogAuthenticationException;
 import io.opensharing.exception.CatalogAuthorizationException;
 import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.UnsupportedAssetTypeException;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -75,6 +76,9 @@ public final class PolarisCatalogConnector implements CatalogConnector {
    */
   private static final String TOKEN_CHECK =
       PolarisClient.MANAGEMENT_API + "/principal-roles/" + SERVICE_ADMIN;
+
+  /** The scope of a token of Polaris's service admin role, which only its members may use. */
+  private static final String SERVICE_ADMIN_SCOPE = "PRINCIPAL_ROLE:" + SERVICE_ADMIN;
 
   /** How Polaris's authorizer names its refusal of a principal it authenticated. */
   private static final String FORBIDDEN = "ForbiddenException";
@@ -140,6 +144,65 @@ public final class PolarisCatalogConnector implements CatalogConnector {
   /** The scope of a token of {@code role} alone. */
   private static String scopeOf(String role) {
     return "PRINCIPAL_ROLE:" + role;
+  }
+
+  /**
+   * A connector to the Polaris {@code config} names, once Polaris has shown it can be used as one,
+   * so a server it can't serve fails to start rather than on its first request:
+   *
+   * <ul>
+   *   <li>Polaris accepts the server's token. It issues a token for a scope whose role the
+   *       principal doesn't hold, and rejects it only when it's used.
+   *   <li>The server's role can't manage Polaris, which reading the service admin role shows.
+   *       Polaris vends credentials that can write to a token that may, and those reach recipients.
+   *   <li>Polaris rejects a token of the server's principal scoped to the service admin role, which
+   *       the principal mustn't hold. Checking a provider's roles relies on that: a Polaris that
+   *       narrowed such a token to the roles held would accept it for anyone, and every provider
+   *       would hold every role.
+   * </ul>
+   */
+  public static PolarisCatalogConnector create(PolarisConfig config) {
+    PolarisClient polaris = new PolarisClient(config.uri(), config.realm());
+    Clock clock = Clock.systemUTC();
+    PolarisAccessToken token =
+        new PolarisAccessToken(
+            polaris, config.clientId(), config.clientSecret(), config.scope(), clock);
+    PolarisCatalogConnector connector =
+        new PolarisCatalogConnector(
+            polaris, token, config.providerRole(), config.roles(), config.adminRole());
+    PolarisClient.Answer check = polaris.get(TOKEN_CHECK, token.get());
+    if (check.status() == 200 && SERVICE_ADMIN.equals(check.name())) {
+      throw new CatalogException(
+          "the principal role in catalog.polaris.scope can manage Polaris; the OpenSharing"
+              + " server's role must only read the tables it shares");
+    }
+    if (!accepts(check)) {
+      throw new CatalogException(
+          "Polaris rejected the OpenSharing server's token: its principal must hold the principal"
+              + " role in catalog.polaris.scope");
+    }
+    String serviceAdmin;
+    try {
+      serviceAdmin =
+          polaris
+              .clientCredentials(config.clientId(), config.clientSecret(), SERVICE_ADMIN_SCOPE)
+              .value();
+    } catch (PolarisException refused) {
+      if (refused.status() != 400 && refused.status() != 401 && refused.status() != 403) {
+        throw refused;
+      }
+      // Polaris won't even issue a token for a role its principal doesn't hold.
+      return connector;
+    }
+    if (connector.accepts(serviceAdmin)) {
+      throw new CatalogException(
+          "Polaris accepted the OpenSharing server's token scoped to "
+              + SERVICE_ADMIN_SCOPE
+              + ": either the server's principal is a service admin, which it mustn't be, or"
+              + " Polaris accepts a token of a role its principal doesn't hold, which the polaris"
+              + " catalog can't check providers' roles with");
+    }
+    return connector;
   }
 
   @Override
@@ -353,7 +416,10 @@ public final class PolarisCatalogConnector implements CatalogConnector {
    * anything else, as something other than Polaris at its address might answer, proves nothing.
    */
   private boolean accepts(String token) {
-    PolarisClient.Answer answer = polaris.get(TOKEN_CHECK, token);
+    return accepts(polaris.get(TOKEN_CHECK, token));
+  }
+
+  private static boolean accepts(PolarisClient.Answer answer) {
     if ((answer.status() == 200 && SERVICE_ADMIN.equals(answer.name()))
         || (answer.status() == 403 && FORBIDDEN.equals(answer.errorType()))) {
       return true;
