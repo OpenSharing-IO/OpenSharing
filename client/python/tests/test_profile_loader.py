@@ -124,6 +124,19 @@ def test_unlimited_fraction_and_offset_equivalence(profile_file, precision):
 
 
 @pytest.mark.parametrize(
+    "value, second",
+    [
+        ("0001-01-01T00:00:00+23:59", -62135683140),
+        ("9999-12-31T23:59:59-23:59", 253402387139),
+    ],
+)
+def test_normalizes_offsets_without_calendar_overflow(profile_file, value, second):
+    assert load_profile(
+        profile_file(expirationTime=value)
+    ).expiration_time == ExpirationTime(second)
+
+
+@pytest.mark.parametrize(
     "value",
     [
         "invalid",
