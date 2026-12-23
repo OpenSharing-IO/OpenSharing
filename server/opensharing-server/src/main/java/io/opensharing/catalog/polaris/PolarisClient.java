@@ -3,6 +3,8 @@ package io.opensharing.catalog.polaris;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.opensharing.catalog.polaris.PolarisStorageCredentials.Vended;
 import io.opensharing.exception.CatalogException;
 import java.io.IOException;
 import java.net.URI;
@@ -12,7 +14,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.StringJoiner;
+import java.util.TreeSet;
 
 /**
  * The calls the connector makes to Polaris's REST APIs, each with the token its caller passes. A
@@ -25,6 +32,8 @@ final class PolarisClient {
   static final String TOKEN_PATH = CATALOG_API + "/oauth/tokens";
 
   private static final String REALM_HEADER = "Polaris-Realm";
+  private static final String ACCESS_DELEGATION = "X-Iceberg-Access-Delegation";
+  private static final String VENDED_CREDENTIALS = "vended-credentials";
   private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
   private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -64,6 +73,32 @@ final class PolarisClient {
   }
 
   /**
+   * The table, as Polaris's loadTable returns it to {@code token}. With {@code vendedCredentials},
+   * Polaris also vends credentials to read the table's files; with {@code referencedSnapshotsOnly},
+   * its metadata lists only the snapshots a branch or tag refers to.
+   */
+  LoadedTable loadTable(
+      PolarisTableName table,
+      String token,
+      boolean vendedCredentials,
+      boolean referencedSnapshotsOnly) {
+    String path = CATALOG_API + table.path() + (referencedSnapshotsOnly ? "?snapshots=refs" : "");
+    HttpRequest.Builder request = request(path, token).GET();
+    if (vendedCredentials) {
+      request.header(ACCESS_DELEGATION, VENDED_CREDENTIALS);
+    }
+    JsonNode body = json(requireOk(send(request.build(), "GET " + path), "GET " + path));
+    if (!(body.get("metadata") instanceof ObjectNode metadata)) {
+      throw new CatalogException("Polaris answered GET " + path + " without the table's metadata");
+    }
+    return new LoadedTable(
+        text(body, "metadata-location"),
+        metadata,
+        strings(body.get("config")),
+        vended(body.get("storage-credentials")));
+  }
+
+  /**
    * A token Polaris issued.
    *
    * @param expiresIn how long it lasts, or null when Polaris didn't say
@@ -74,6 +109,58 @@ final class PolarisClient {
     @Override
     public String toString() {
       return "AccessToken[redacted, expiresIn=" + expiresIn + "]";
+    }
+  }
+
+  /**
+   * What Polaris's loadTable returns.
+   *
+   * @param metadataLocation where the table's current metadata JSON is
+   * @param metadata that metadata
+   * @param config the response's config: client settings, and copies of the vended credentials
+   * @param storageCredentials the credentials vended to read the table's files; empty unless asked
+   *     for
+   */
+  record LoadedTable(
+      String metadataLocation,
+      ObjectNode metadata,
+      Map<String, String> config,
+      List<Vended> storageCredentials) {
+
+    /** The table's uuid, which Iceberg keeps across renames and gives a new table a new one of. */
+    String uuid() {
+      return text(metadata, "table-uuid");
+    }
+
+    /** The table's location, under which Iceberg writes its files. */
+    String location() {
+      return text(metadata, "location");
+    }
+
+    /** The table's properties. */
+    Map<String, String> properties() {
+      return strings(metadata.get("properties"));
+    }
+
+    /** The metadata as JSON text. */
+    String metadataJson() {
+      try {
+        return JSON.writeValueAsString(metadata);
+      } catch (JsonProcessingException e) {
+        throw new IllegalStateException("failed to write a table's Iceberg metadata", e);
+      }
+    }
+
+    /** Omits the metadata, which can be large, and the config, which holds live secrets. */
+    @Override
+    public String toString() {
+      return "LoadedTable[metadataLocation="
+          + metadataLocation
+          + ", config="
+          + new TreeSet<>(config.keySet())
+          + ", storageCredentials="
+          + storageCredentials
+          + "]";
     }
   }
 
@@ -170,6 +257,27 @@ final class PolarisClient {
     } catch (JsonProcessingException notJson) {
       throw new CatalogException("Polaris answered with a body that is not JSON", notJson);
     }
+  }
+
+  private static List<Vended> vended(JsonNode credentials) {
+    List<Vended> vended = new ArrayList<>();
+    if (credentials != null) {
+      for (JsonNode credential : credentials) {
+        vended.add(new Vended(text(credential, "prefix"), strings(credential.get("config"))));
+      }
+    }
+    return List.copyOf(vended);
+  }
+
+  /** A JSON object's fields as strings; a null field is left out, as if it weren't sent. */
+  private static Map<String, String> strings(JsonNode object) {
+    Map<String, String> strings = new LinkedHashMap<>();
+    if (object != null && object.isObject()) {
+      object.properties().stream()
+          .filter(field -> !field.getValue().isNull())
+          .forEach(field -> strings.put(field.getKey(), field.getValue().asText()));
+    }
+    return strings;
   }
 
   private static String text(JsonNode object, String field) {
