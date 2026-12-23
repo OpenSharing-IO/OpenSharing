@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -76,5 +78,53 @@ class ModelsTest {
     assertEquals(List.of(), page.items());
     assertEquals("next", page.nextPageToken());
     assertNull(new Page<Share>(List.of(), null).nextPageToken());
+  }
+
+  @Test
+  void invalidPageItemsUseStructuredArgumentErrors() {
+    List<List<Share>> cases =
+        Arrays.asList(
+            null,
+            Arrays.asList((Share) null),
+            Arrays.asList(new Share("valid", null, null, null, null), null));
+    for (List<Share> items : cases) {
+      assertArgumentError(
+          () -> new Page<>(items, null),
+          "items",
+          "items must be non-null and contain no null elements.");
+    }
+  }
+
+  @Test
+  void nullPropertyEntriesUseStructuredArgumentErrors() {
+    for (boolean nullKey : List.of(true, false)) {
+      var properties = new HashMap<String, String>();
+      properties.put(nullKey ? null : "key", nullKey ? "value" : null);
+      assertArgumentError(
+          () -> new Share("name", null, null, null, properties),
+          "properties",
+          "properties must not contain null keys or values.");
+    }
+  }
+
+  @Test
+  void propertySnapshotRetainsInputIterationOrder() {
+    var properties = new LinkedHashMap<String, String>();
+    properties.put("z", "last alphabetically");
+    properties.put("a", "first alphabetically");
+    properties.put("m", "middle");
+    Share share = new Share("name", null, null, null, properties);
+    properties.clear();
+    assertEquals(List.of("z", "a", "m"), new ArrayList<>(share.properties().keySet()));
+    assertThrows(UnsupportedOperationException.class, () -> share.properties().put("new", "value"));
+  }
+
+  private static void assertArgumentError(Runnable construct, String field, String message) {
+    OpenSharingException error = assertThrows(OpenSharingException.class, construct::run);
+    assertEquals("INVALID_ARGUMENT", error.getCode());
+    assertEquals(field, error.getField());
+    assertEquals(message, error.getMessage());
+    assertNull(error.getHttpStatus());
+    assertNull(error.getServerErrorCode());
   }
 }

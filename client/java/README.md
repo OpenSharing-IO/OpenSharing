@@ -13,7 +13,8 @@ mvn -B -ntp -f client/java/pom.xml verify
 Timeouts are integer seconds: connect defaults to 10, read inactivity to 120.
 Both accept values from 1 through 2147483.
 
-Tests cover the value-type portions of O01–O03, O08, M02–M04, EA01–EA02,
-and profile representation in C14. Public client and HTTP cases follow with those APIs.
+Tests cover timeout validation, immutable model snapshots, constructor errors,
+SDK error accessors, property iteration order, and profile-token secrecy.
+The [client implementation spec](../SPEC.md) defines the shared contract and cases.
 
 [#253]: https://github.com/OpenSharing-IO/OpenSharing/issues/253
