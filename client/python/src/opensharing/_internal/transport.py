@@ -36,7 +36,7 @@ class Transport:
 
     def _check_expiration(self) -> None:
         expiration = self._profile.expiration_time
-        if expiration is not None and self._clock() >= expiration:
+        if expiration is not None and expiration.is_expired_at(self._clock()):
             raise OpenSharingError(
                 "PROFILE_TOKEN_EXPIRED",
                 "The profile's bearer token has expired.",

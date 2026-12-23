@@ -1,11 +1,13 @@
 import json
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from unittest.mock import Mock, PropertyMock, call
 
 import pytest
 import requests
 
 from opensharing import ClientOptions, OpenSharingError
+from opensharing._internal.expiration import ExpirationTime
 from opensharing._internal.profile import Profile
 from opensharing._internal.transport import Transport
 
@@ -183,7 +185,12 @@ def test_expiration_prevents_next_dispatch(phase):
         factory = Mock(side_effect=create)
         sleep = Mock(side_effect=lambda seconds: now.__setitem__(0, expiry))
         transport = Transport(
-            Profile(1, "https://provider.example", "TEST_ONLY_TOKEN", expiry),
+            Profile(
+                1,
+                "https://provider.example",
+                "TEST_ONLY_TOKEN",
+                ExpirationTime.from_datetime(expiry),
+            ),
             ClientOptions(),
             session_factory=factory,
             clock=lambda: now[0],
@@ -198,6 +205,31 @@ def test_expiration_prevents_next_dispatch(phase):
         assert factory.call_count == (0 if phase == "before_setup" else 1)
         assert session.send.call_count == (1 if phase == "backoff" else 0)
         assert sleep.call_count == (1 if phase == "backoff" else 0)
+        transport.close()
+
+
+def test_exact_fraction_controls_dispatch():
+    boundary = datetime(2030, 1, 1, microsecond=123456, tzinfo=timezone.utc)
+    now = [boundary]
+    expiration = ExpirationTime(
+        ExpirationTime.from_datetime(boundary).epoch_second,
+        Decimal("0.123456000000000001"),
+    )
+    with requests.Session() as session:
+        session.send = Mock(return_value=response(200, b"{}"))
+        transport = Transport(
+            Profile(1, "https://provider.example", "TEST_ONLY_TOKEN", expiration),
+            ClientOptions(),
+            session_factory=lambda: session,
+            clock=lambda: now[0],
+        )
+        assert transport.get(["shares"], {}, lambda data: data) == {}
+        session.send.assert_called_once()
+        now[0] += timedelta(microseconds=1)
+        with pytest.raises(OpenSharingError) as caught:
+            transport.get(["shares"], {}, lambda data: data)
+        assert caught.value.code == "PROFILE_TOKEN_EXPIRED"
+        session.send.assert_called_once()
         transport.close()
 
 
