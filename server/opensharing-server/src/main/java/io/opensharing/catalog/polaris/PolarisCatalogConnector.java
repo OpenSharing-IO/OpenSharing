@@ -17,11 +17,13 @@ import io.opensharing.catalog.TableProperties;
 import io.opensharing.catalog.polaris.PolarisClient.LoadedTable;
 import io.opensharing.exception.AssetAccessDeniedException;
 import io.opensharing.exception.AssetNotFoundException;
+import io.opensharing.exception.CatalogAuthenticationException;
 import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.UnsupportedAssetTypeException;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -29,12 +31,14 @@ import org.slf4j.LoggerFactory;
  * Shares the Iceberg tables of an Apache Polaris server. A table's full name is {@code
  * catalog.namespace.table}: the Polaris catalog, the levels of its namespace, then the table.
  *
- * <p>Every call runs as the server's own principal, whose token comes from client credentials:
+ * <p>A call that carries the caller's Polaris token, as a provider's own request does, runs as the
+ * caller. Any other runs as the server's own principal, whose token comes from client credentials:
  * Polaris has no way for one principal to act as another, so every call made for a recipient, which
- * names the share's owner and no token, runs as the server. The credentials recipients get can
- * only read because the server's role can only read: Polaris vends credentials that can write to
- * a token whose roles may write, and the connector can't see the role's grants, so the role must
- * hold neither {@code TABLE_WRITE_DATA} nor {@code CATALOG_MANAGE_CONTENT}.
+ * names the share's owner and no token, runs as the server. Recipients' credentials are only ever
+ * vended to the server's token, never to a provider's. They can only read because the server's
+ * role can only read: Polaris vends credentials that can write to a token whose roles may write,
+ * and the connector can't see the role's grants, so the role must hold neither {@code
+ * TABLE_WRITE_DATA} nor {@code CATALOG_MANAGE_CONTENT}.
  */
 public final class PolarisCatalogConnector implements CatalogConnector {
 
@@ -62,10 +66,27 @@ public final class PolarisCatalogConnector implements CatalogConnector {
     return NAME;
   }
 
-  /** The table, as Polaris's loadTable returns it to the server's principal. */
+  /**
+   * The table, as Polaris's loadTable returns it to the server's principal.
+   *
+   * <p>A provider adding the table carries their own token, so Polaris first loads it as the
+   * provider, with vended credentials, which it allows only to a caller with {@code
+   * TABLE_READ_DATA}, its counterpart of SELECT. Those credentials are dropped, since they may
+   * allow writes. Both loads must find the same table, so one replaced in between isn't added on
+   * the provider's word.
+   *
+   * <p>A call without the caller's token is one the core makes for a user who isn't present, and
+   * isn't checked. A host that adds a provider's table without their token must check their access
+   * itself.
+   */
   @Override
   public ResolvedAsset resolveAsset(Asset asset, ResolveOptions options, AuthContext auth) {
     PolarisTableName table = requireTable(asset);
+    String callerToken = callerToken(auth);
+    String providersTable =
+        callerToken == null
+            ? null
+            : asCaller(asset, auth, () -> polaris.loadTable(table, callerToken, true, true)).uuid();
     LoadedTable loaded =
         asServer(
             asset,
@@ -74,6 +95,10 @@ public final class PolarisCatalogConnector implements CatalogConnector {
                 polaris.loadTable(
                     table, token, options.readCredentials(), options.referencedSnapshotsOnly()));
     String uuid = requireUuid(asset, loaded);
+    if (callerToken != null && !uuid.equals(providersTable)) {
+      throw new CatalogException(
+          "Polaris table '" + asset.fullName() + "' was replaced while it was being added");
+    }
     String location = requireLocation(asset, loaded);
     List<StorageCredentials> readCredentials =
         options.readCredentials()
@@ -177,6 +202,24 @@ public final class PolarisCatalogConnector implements CatalogConnector {
           "Polaris returned table '" + asset.fullName() + "' without a table-uuid");
     }
     return uuid;
+  }
+
+  /** The caller's own Polaris token, which only a provider's own request carries; else null. */
+  private static String callerToken(AuthContext auth) {
+    String token = auth == null || auth.user() == null ? null : auth.user().userAuthToken();
+    return token == null || token.isBlank() ? null : token;
+  }
+
+  /** Runs {@code call} with the caller's token, whose rejection is the caller's. */
+  private static <T> T asCaller(Asset asset, AuthContext auth, Supplier<T> call) {
+    try {
+      return call.get();
+    } catch (PolarisException failed) {
+      if (failed.status() == 401) {
+        throw new CatalogAuthenticationException("Polaris rejected the bearer token", failed);
+      }
+      throw mapped(asset, auth, failed);
+    }
   }
 
   /**
