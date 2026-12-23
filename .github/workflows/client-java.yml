@@ -6,6 +6,7 @@ on:
       - client/java/**
       - client/SPEC.md
       - client/test-fixtures/**
+      - server/**
       - .github/workflows/client-java.yml
       - LICENSE
   push:
@@ -14,6 +15,7 @@ on:
       - client/java/**
       - client/SPEC.md
       - client/test-fixtures/**
+      - server/**
       - .github/workflows/client-java.yml
       - LICENSE
   workflow_dispatch:
@@ -35,6 +37,12 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: maven
-          cache-dependency-path: client/java/pom.xml
+          cache-dependency-path: |
+            client/java/pom.xml
+            server/**/pom.xml
+      - name: Prepare reference-server test support
+        run: mvn -B -ntp -f server/pom.xml -pl opensharing-server -am -DskipTests install
       - name: Build and test
         run: mvn -B -ntp -f client/java/pom.xml verify
+      - name: Verify SDK runtime package
+        run: bash client/java/check-package.sh
