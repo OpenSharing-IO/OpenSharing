@@ -12,6 +12,7 @@ import requests
 
 from opensharing import ClientOptions, OpenSharingClient, OpenSharingError, PageRequest
 from opensharing._internal.profile import Profile
+from opensharing._internal.expiration import ExpirationTime
 from opensharing._internal.transport import Transport
 
 
@@ -270,7 +271,8 @@ def test_expiration_is_rechecked_after_waiting_for_lock(wired_client):
     now = [datetime(2026, 12, 31, tzinfo=timezone.utc)]
     expiration = now[0] + timedelta(seconds=1)
     client._transport._profile = replace(
-        client._transport._profile, expiration_time=expiration
+        client._transport._profile,
+        expiration_time=ExpirationTime.from_datetime(expiration),
     )
     client._transport._clock = lambda: now[0]
     entered, release = Event(), Event()
