@@ -1,0 +1,190 @@
+package io.opensharing.catalog.polaris;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.opensharing.exception.CatalogException;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.StringJoiner;
+
+/**
+ * The calls the connector makes to Polaris's REST APIs, each with the token its caller passes. A
+ * call Polaris answers with an error throws {@link PolarisException} with Polaris's status, which
+ * the connector maps by whose token the call carried.
+ */
+final class PolarisClient {
+
+  static final String CATALOG_API = "/api/catalog/v1";
+  static final String TOKEN_PATH = CATALOG_API + "/oauth/tokens";
+
+  private static final String REALM_HEADER = "Polaris-Realm";
+  private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+  private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
+  private static final ObjectMapper JSON = new ObjectMapper();
+
+  private final HttpClient http;
+  private final String uri;
+  private final String realm;
+
+  /**
+   * @param uri Polaris's address, such as {@code https://polaris.example.com}
+   * @param realm the realm, sent in the {@code Polaris-Realm} header; null for Polaris's default
+   */
+  PolarisClient(URI uri, String realm) {
+    // A redirect would carry the caller's token to wherever it points.
+    this.http =
+        HttpClient.newBuilder()
+            .connectTimeout(CONNECT_TIMEOUT)
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
+    this.uri = uri.toString().replaceAll("/+$", "");
+    this.realm = realm == null || realm.isBlank() ? null : realm;
+  }
+
+  /** A token for the principal {@code clientId}, with the client credentials grant. */
+  AccessToken clientCredentials(String clientId, String clientSecret, String scope) {
+    HttpResponse<String> response =
+        send(
+            tokenRequest(
+                    form(
+                        "grant_type", "client_credentials",
+                        "client_id", clientId,
+                        "client_secret", clientSecret,
+                        "scope", scope))
+                .build(),
+            "POST " + TOKEN_PATH);
+    return accessToken(requireOk(response, "POST " + TOKEN_PATH));
+  }
+
+  /**
+   * A token Polaris issued.
+   *
+   * @param expiresIn how long it lasts, or null when Polaris didn't say
+   */
+  record AccessToken(String value, Duration expiresIn) {
+
+    /** The token is a live credential and must never be logged. */
+    @Override
+    public String toString() {
+      return "AccessToken[redacted, expiresIn=" + expiresIn + "]";
+    }
+  }
+
+  private HttpRequest.Builder tokenRequest(String form) {
+    return request(TOKEN_PATH, null)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .POST(HttpRequest.BodyPublishers.ofString(form));
+  }
+
+  private HttpRequest.Builder request(String path, String token) {
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(URI.create(uri + path))
+            .timeout(REQUEST_TIMEOUT)
+            .header("Accept", "application/json");
+    if (realm != null) {
+      request.header(REALM_HEADER, realm);
+    }
+    if (token != null) {
+      request.header("Authorization", "Bearer " + token);
+    }
+    return request;
+  }
+
+  private HttpResponse<String> send(HttpRequest request, String what) {
+    try {
+      return http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    } catch (IOException e) {
+      throw new CatalogException("failed to call Polaris with " + what, e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new CatalogException("interrupted while calling Polaris with " + what, e);
+    }
+  }
+
+  private static HttpResponse<String> requireOk(HttpResponse<String> response, String what) {
+    if (response.statusCode() != 200) {
+      throw new PolarisException(
+          what, response.statusCode(), errorType(response), errorMessage(response));
+    }
+    return response;
+  }
+
+  private static AccessToken accessToken(HttpResponse<String> response) {
+    JsonNode body = json(response);
+    String value = text(body, "access_token");
+    if (value == null || value.isBlank()) {
+      throw new CatalogException("Polaris's token endpoint answered without an access token");
+    }
+    JsonNode expiresIn = body.get("expires_in");
+    return new AccessToken(
+        value,
+        expiresIn != null && expiresIn.canConvertToLong()
+            ? Duration.ofSeconds(expiresIn.asLong())
+            : null);
+  }
+
+  /**
+   * The error's name in Polaris's body: the exception's {@code type} from its REST APIs, or the
+   * OAuth {@code error} code from its token endpoint.
+   */
+  private static String errorType(HttpResponse<String> response) {
+    JsonNode error = errorBody(response).get("error");
+    if (error == null) {
+      return null;
+    }
+    return error.isTextual() ? error.asText() : text(error, "type");
+  }
+
+  private static String errorMessage(HttpResponse<String> response) {
+    JsonNode body = errorBody(response);
+    JsonNode error = body.get("error");
+    if (error != null && error.isObject()) {
+      return text(error, "message");
+    }
+    return text(body, "error_description");
+  }
+
+  private static JsonNode errorBody(HttpResponse<String> response) {
+    try {
+      JsonNode body = JSON.readTree(response.body());
+      return body == null ? JSON.createObjectNode() : body;
+    } catch (JsonProcessingException notJson) {
+      return JSON.createObjectNode();
+    }
+  }
+
+  private static JsonNode json(HttpResponse<String> response) {
+    try {
+      JsonNode body = JSON.readTree(response.body());
+      if (body == null || !body.isObject()) {
+        throw new CatalogException("Polaris answered with a body that is not a JSON object");
+      }
+      return body;
+    } catch (JsonProcessingException notJson) {
+      throw new CatalogException("Polaris answered with a body that is not JSON", notJson);
+    }
+  }
+
+  private static String text(JsonNode object, String field) {
+    JsonNode value = object.get(field);
+    return value == null || value.isNull() ? null : value.asText();
+  }
+
+  private static String form(String... pairs) {
+    StringJoiner form = new StringJoiner("&");
+    for (int i = 0; i < pairs.length; i += 2) {
+      form.add(
+          URLEncoder.encode(pairs[i], StandardCharsets.UTF_8)
+              + "="
+              + URLEncoder.encode(pairs[i + 1], StandardCharsets.UTF_8));
+    }
+    return form.toString();
+  }
+}
