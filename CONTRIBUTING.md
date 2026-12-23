@@ -259,6 +259,9 @@ A JVM system property (`-Dserver.port=9090`) or an environment variable
 The default local catalog is `classpath:local-catalog.yml`. Point it at another
 file with `-Dcatalog.local.file=/path/to/catalog.yml`.
 
+To share the Iceberg tables of an Apache Polaris server instead, see the
+[Polaris connector's README](./server/opensharing-server/src/main/java/io/opensharing/catalog/polaris/README.md).
+
 ## Sign your work
 
 All contributions must be signed off under the
