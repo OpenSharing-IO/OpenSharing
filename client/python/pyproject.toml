@@ -26,3 +26,4 @@ opensharing = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["reference_server: requires the built reference-server executable JAR and Java 17+"]
