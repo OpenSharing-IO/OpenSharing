@@ -72,9 +72,6 @@ public final class ProfileLoader {
     Instant instant = expiration == null ? null : expiration(expiration.textValue());
     JsonNode iceberg = field(data, "icebergEndpoint", false, true);
     String icebergEndpoint = iceberg == null ? null : url(iceberg.textValue(), "icebergEndpoint");
-    if (icebergEndpoint != null && !icebergEndpoint.equals(endpoint + "/iceberg")) {
-      throw invalid("icebergEndpoint", "icebergEndpoint must equal endpoint + '/iceberg'.");
-    }
     return new Profile(1, endpoint, token, instant, icebergEndpoint);
   }
 

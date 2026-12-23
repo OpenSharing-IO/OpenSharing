@@ -183,13 +183,22 @@ class ProfileLoaderTest {
     assertEquals(" TEST_ONLY_TOKEN ", profile.bearerToken());
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "https://PROVIDER.example/open-sharing/iceberg",
+        "https://provider.example:443/open-sharing/iceberg",
+        "https://provider.example/open%2fsharing/iceberg",
+        "https://other.example/catalog///"
+      })
+  void retainsIndependentIcebergEndpoint(String value) throws Exception {
+    Profile profile = ProfileLoader.load(write(base().put("icebergEndpoint", value)));
+    assertEquals("https://provider.example/open-sharing", profile.endpoint());
+    assertEquals(value.replaceFirst("/+$", ""), profile.icebergEndpoint());
+  }
+
   @Test
-  void rejectsMismatchAndPreservesValidationOrder() throws Exception {
-    failure(
-        write(base().put("icebergEndpoint", "https://other.example/iceberg")),
-        "INVALID_PROFILE",
-        "icebergEndpoint",
-        "icebergEndpoint must equal endpoint + '/iceberg'.");
+  void preservesValidationOrder() throws Exception {
     failure(
         write(base().put("shareCredentialsVersion", 2).put("endpoint", "invalid")),
         "UNSUPPORTED_PROFILE_VERSION",
