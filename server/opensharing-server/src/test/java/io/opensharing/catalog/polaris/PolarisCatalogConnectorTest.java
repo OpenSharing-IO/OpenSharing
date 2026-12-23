@@ -83,7 +83,8 @@ class PolarisCatalogConnectorTest {
                 "client-id",
                 "client-secret",
                 "PRINCIPAL_ROLE:opensharing_reader",
-                Clock.systemUTC()));
+                Clock.systemUTC()),
+            null);
   }
 
   @Test
@@ -148,6 +149,23 @@ class PolarisCatalogConnectorTest {
     Request load = only(polaris.requests("GET", TABLE_PATH));
     assertEquals("snapshots=refs", load.query());
     assertNull(load.header("x-iceberg-access-delegation"));
+  }
+
+  @Test
+  void checksAProvidersAccessToTheTablesDataWhateverTheResolveOptions() {
+    serveTable(PolarisResponses.metadata());
+
+    // As the core adds a table to a share.
+    ResolvedAsset resolved = connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, PROVIDER);
+
+    List<Request> loads = polaris.requests("GET", TABLE_PATH);
+    assertEquals(
+        List.of("provider-token", "server-token-1"),
+        loads.stream().map(Request::bearerToken).toList());
+    // Asking for credentials makes Polaris check TABLE_READ_DATA, not only TABLE_READ_PROPERTIES.
+    assertEquals("vended-credentials", loads.get(0).header("x-iceberg-access-delegation"));
+    assertNull(loads.get(1).header("x-iceberg-access-delegation"));
+    assertEquals(List.of(), ((TableProperties) resolved.additionalProperties()).readCredentials());
   }
 
   @Test
