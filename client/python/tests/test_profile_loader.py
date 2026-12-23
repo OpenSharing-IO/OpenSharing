@@ -191,13 +191,22 @@ def test_empty_required_strings(profile_file, field):
     )
 
 
-def test_mismatch_and_validation_order(profile_file):
-    assert_error(
-        profile_file(icebergEndpoint="https://other.example/iceberg"),
-        "INVALID_PROFILE",
-        "icebergEndpoint",
-        "icebergEndpoint must equal endpoint + '/iceberg'.",
-    )
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://PROVIDER.example/open-sharing/iceberg",
+        "https://provider.example:443/open-sharing/iceberg",
+        "https://provider.example/open%2fsharing/iceberg",
+        "https://other.example/catalog///",
+    ],
+)
+def test_retains_independent_iceberg_endpoint(profile_file, value):
+    profile = load_profile(profile_file(icebergEndpoint=value))
+    assert profile.endpoint == "https://provider.example/open-sharing"
+    assert profile.iceberg_endpoint == value.rstrip("/")
+
+
+def test_validation_order(profile_file):
     assert_error(
         profile_file(shareCredentialsVersion=2, endpoint="invalid"),
         "UNSUPPORTED_PROFILE_VERSION",

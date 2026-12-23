@@ -128,8 +128,4 @@ def load_profile(path: str | PathLike[str]) -> Profile:
     iceberg = _field(data, "icebergEndpoint", str)
     if iceberg is not None:
         iceberg = _url(iceberg, "icebergEndpoint")
-        if iceberg != endpoint + "/iceberg":
-            raise _error(
-                "icebergEndpoint", "icebergEndpoint must equal endpoint + '/iceberg'."
-            )
     return Profile(version, endpoint, token, expiration, iceberg)
