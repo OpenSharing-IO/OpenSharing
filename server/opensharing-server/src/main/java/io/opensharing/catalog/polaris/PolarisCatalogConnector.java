@@ -18,6 +18,7 @@ import io.opensharing.catalog.polaris.PolarisClient.LoadedTable;
 import io.opensharing.exception.AssetAccessDeniedException;
 import io.opensharing.exception.AssetNotFoundException;
 import io.opensharing.exception.CatalogAuthenticationException;
+import io.opensharing.exception.CatalogAuthorizationException;
 import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.UnsupportedAssetTypeException;
 import java.util.List;
@@ -52,6 +53,16 @@ public final class PolarisCatalogConnector implements CatalogConnector {
 
   /** The table property that puts an Iceberg table's metadata somewhere other than its location. */
   private static final String METADATA_PATH_PROPERTY = "write.metadata.path";
+
+  /**
+   * What a token is tried on to see whether Polaris accepts it: Polaris answers reading the service
+   * admin role with a 200, or a 403 from its authorizer, for any principal it accepts.
+   */
+  private static final String TOKEN_CHECK =
+      PolarisClient.MANAGEMENT_API + "/principal-roles/service_admin";
+
+  /** How Polaris's authorizer names its refusal of a principal it authenticated. */
+  private static final String FORBIDDEN = "ForbiddenException";
 
   private final PolarisClient polaris;
   private final PolarisAccessToken serverToken;
@@ -143,11 +154,54 @@ public final class PolarisCatalogConnector implements CatalogConnector {
     return PolarisStorageCredentials.from(loaded.storageCredentials(), loaded.config(), location);
   }
 
-  /** Not implemented yet; nothing calls it until the server builds this connector. */
+  /**
+   * The provider whose Polaris token {@code auth} carries, as Polaris knows them: their principal's
+   * id and name. Polaris has no sharing privileges, and none maps to a principal role yet, so every
+   * privilege is refused and no provider is an admin.
+   */
   @Override
   public UserContext authorize(AuthContext auth, Privilege privilege) {
-    throw new UnsupportedOperationException(
-        "the " + NAME + " catalog does not authorize providers yet");
+    String token = callerToken(auth);
+    if (token == null) {
+      throw new CatalogAuthenticationException("missing bearer token");
+    }
+    if (!accepts(token)) {
+      throw new CatalogAuthenticationException("invalid bearer token");
+    }
+    // Polaris accepted the token just now, so its claims can be read without checking it again.
+    PolarisTokenClaims claims =
+        PolarisTokenClaims.of(token)
+            .orElseThrow(
+                () ->
+                    new CatalogAuthenticationException(
+                        "the bearer token is not one Polaris issued, which names its principal"));
+    if (privilege != null) {
+      throw new CatalogAuthorizationException(
+          "user '" + claims.principalName() + "' does not hold " + privilege);
+    }
+    return new UserContext(
+        Long.toString(claims.principalId()), token, claims.principalName(), false);
+  }
+
+  /**
+   * Whether Polaris accepts {@code token}. Only a 403 from Polaris's authorizer, which names
+   * itself, is taken as proof that Polaris accepted it.
+   */
+  private boolean accepts(String token) {
+    PolarisClient.Answer answer = polaris.get(TOKEN_CHECK, token);
+    if (answer.status() == 200
+        || (answer.status() == 403 && FORBIDDEN.equals(answer.errorType()))) {
+      return true;
+    }
+    if (answer.status() == 401) {
+      return false;
+    }
+    throw new CatalogException(
+        "Polaris answered GET "
+            + TOKEN_CHECK
+            + " with "
+            + answer.status()
+            + (answer.errorType() == null ? "" : " " + answer.errorType()));
   }
 
   /** The table {@code asset} names; a name other than {@code catalog.namespace.table} has none. */
