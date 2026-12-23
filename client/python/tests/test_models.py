@@ -2,7 +2,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from opensharing import Page, PageRequest, Share
+from opensharing import OpenSharingError, Page, PageRequest, Share
 
 
 def test_page_request_preserves_opaque_values_and_zero():
@@ -85,3 +85,54 @@ def test_empty_properties_are_an_immutable_snapshot():
 def test_model_fields_are_immutable(value, attribute, replacement):
     with pytest.raises(FrozenInstanceError):
         setattr(value, attribute, replacement)
+
+
+@pytest.mark.parametrize("items", [None, [None], [Share("valid"), None]])
+def test_invalid_page_items_use_structured_argument_errors(items):
+    with pytest.raises(OpenSharingError) as caught:
+        Page(items)
+    error = caught.value
+    assert (error.code, error.field, error.message) == (
+        "INVALID_ARGUMENT",
+        "items",
+        "items must be non-null and contain no null elements.",
+    )
+    assert error.http_status is None
+    assert error.server_error_code is None
+
+
+@pytest.mark.parametrize("properties", [{None: "value"}, {"key": None}])
+def test_null_property_entries_use_structured_argument_errors(properties):
+    with pytest.raises(OpenSharingError) as caught:
+        Share("name", properties=properties)
+    error = caught.value
+    assert (error.code, error.field, error.message) == (
+        "INVALID_ARGUMENT",
+        "properties",
+        "properties must not contain null keys or values.",
+    )
+    assert error.http_status is None
+    assert error.server_error_code is None
+
+
+def test_property_snapshot_retains_input_iteration_order():
+    properties = {
+        "z": "last alphabetically",
+        "a": "first alphabetically",
+        "m": "middle",
+    }
+    share = Share("name", properties=properties)
+    properties.clear()
+    assert list(share.properties) == ["z", "a", "m"]
+
+
+def test_share_hashing_preserves_property_equality_and_distinct_keys():
+    first = Share("sales", properties={"team": "research"})
+    equal = Share("sales", properties={"team": "research"})
+    different = Share("sales", properties={"team": "finance"})
+    assert first == equal
+    assert first != different
+    assert hash(first) == hash(equal) == hash(different)
+    assert len({first, equal, different}) == 2
+    assert {first: "first", different: "second"}[equal] == "first"
+    assert {first: "first", different: "second"}[different] == "second"

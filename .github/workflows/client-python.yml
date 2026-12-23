@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - client/python/**
+      - client/SPEC.md
       - .github/workflows/client-python.yml
   push:
     branches: [main]
     paths:
       - client/python/**
+      - client/SPEC.md
       - .github/workflows/client-python.yml
   workflow_dispatch:
 
