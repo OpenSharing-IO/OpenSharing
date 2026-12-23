@@ -729,10 +729,10 @@ Use injected clocks, sleepers, and failure outcomes; no real backoff waits. Test
 | T15 | Observe HTTP-library retry configuration and outgoing attempts | Automatic library retries disabled; transport's attempt count matches actual dispatches. |
 | T16 | First attempt succeeds | 1 attempt; no retry wait. |
 | T17 | No declared expiration; first attempt delivers data within the read inactivity limit for 10 minutes, then encounters a connection reset; second attempt succeeds | 2 attempts; one 1-second wait; elapsed time alone does not prevent the retry. |
-| T18 | Clock fraction is `.123456`, expiration in the same UTC second is `.123456000000000001`, then the clock advances past expiry | First call dispatches; later call fails locally with `PROFILE_TOKEN_EXPIRED` and sends no additional request. |
 | T18 | Operational session creation failure, then a later explicit operation | First call: `CLIENT_ERROR`, no request/backoff, session uninitialized. Second call may initialize and send normally. |
 | T19 | Programming or process-fatal failure during session creation | Original native failure propagates; no request/backoff. |
 | T20 | Operational request-setup failure contains credentials in native diagnostics | `CLIENT_ERROR`; no retry or unsafe native text/causes; no request sent for an invalid authentication header. |
+| T21 | Clock fraction is `.123456`, expiration in the same UTC second is `.123456000000000001`, then the clock advances past expiry | First call dispatches; later call fails locally with `PROFILE_TOKEN_EXPIRED` and sends no additional request. |
 
 ### Network and body-read failures
 
