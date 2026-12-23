@@ -12,10 +12,12 @@ import io.opensharing.auth.UserContext;
 import io.opensharing.catalog.Asset;
 import io.opensharing.catalog.AssetLocation;
 import io.opensharing.catalog.AssetType;
+import io.opensharing.catalog.CredentialRequest;
 import io.opensharing.catalog.DataSourceFormat;
 import io.opensharing.catalog.ResolveOptions;
 import io.opensharing.catalog.ResolvedAsset;
 import io.opensharing.catalog.StorageCredentials;
+import io.opensharing.catalog.StorageOperation;
 import io.opensharing.catalog.TableProperties;
 import io.opensharing.catalog.polaris.FakePolaris.Reply;
 import io.opensharing.catalog.polaris.FakePolaris.Request;
@@ -170,6 +172,80 @@ class PolarisCatalogConnectorTest {
   }
 
   @Test
+  void refusesATableThatKeepsFilesOutsideItsLocation() {
+    for (String property :
+        List.of("write.data.path", "write.object-storage.path", "write.metadata.path")) {
+      serveTable(
+          PolarisResponses.metadata(
+              PolarisResponses.LOCATION,
+              PolarisResponses.TABLE_UUID,
+              "{\"%s\": \"s3://elsewhere/campaigns\"}".formatted(property)));
+
+      assertThrows(
+          UnsupportedAssetTypeException.class,
+          () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, FOR_RECIPIENT),
+          property);
+    }
+  }
+
+  @Test
+  void sharesATableThatKeepsItsDataUnderItsLocation() {
+    serveTable(
+        PolarisResponses.metadata(
+            PolarisResponses.LOCATION,
+            PolarisResponses.TABLE_UUID,
+            "{\"write.data.path\": \"" + PolarisResponses.LOCATION + "/data\"}"));
+
+    assertEquals(
+        PolarisResponses.TABLE_UUID,
+        connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, FOR_RECIPIENT).catalogAssetId());
+  }
+
+  @Test
+  void vendsTheServersCredentialsForTheSharedTable() {
+    serveTable(PolarisResponses.metadata());
+
+    StorageCredentials credentials =
+        only(
+            connector.getStorageCredentials(
+                request(PolarisResponses.TABLE_UUID, null), FOR_RECIPIENT));
+
+    assertEquals(PolarisResponses.LOCATION, credentials.prefix());
+    assertEquals("server-key", credentials.credentials().get(StorageCredentials.ACCESS_KEY_ID));
+    Request load = only(polaris.requests("GET", TABLE_PATH));
+    assertEquals("server-token-1", load.bearerToken());
+    assertEquals("snapshots=refs", load.query());
+    assertEquals("vended-credentials", load.header("x-iceberg-access-delegation"));
+  }
+
+  @Test
+  void refusesCredentialsForATableReplacedSinceItWasShared() {
+    serveTable(PolarisResponses.metadata());
+
+    assertThrows(
+        AssetNotFoundException.class,
+        () -> connector.getStorageCredentials(request("another-uuid", null), FOR_RECIPIENT));
+  }
+
+  @Test
+  void vendsCredentialsForTheTablesLocationOnly() {
+    serveTable(PolarisResponses.metadata());
+
+    assertEquals(
+        1,
+        connector
+            .getStorageCredentials(
+                request(PolarisResponses.TABLE_UUID, PolarisResponses.LOCATION + "/"),
+                FOR_RECIPIENT)
+            .size());
+    assertThrows(
+        CatalogException.class,
+        () ->
+            connector.getStorageCredentials(
+                request(PolarisResponses.TABLE_UUID, "s3://bucket/sales/other"), FOR_RECIPIENT));
+  }
+
+  @Test
   void reportsAnyOtherPolarisFailureAsTheCatalogs() {
     polaris.on("GET", TABLE_PATH, Reply.error(503, "ServiceUnavailableException"));
 
@@ -197,6 +273,11 @@ class PolarisCatalogConnectorTest {
 
   private static String keyFor(Request request) {
     return request.bearerToken().startsWith("server-token") ? "server-key" : "provider-key";
+  }
+
+  private static CredentialRequest request(String catalogAssetId, String storageLocation) {
+    return new CredentialRequest(
+        AssetType.TABLE, TABLE, catalogAssetId, storageLocation, StorageOperation.READ, null);
   }
 
   private static JsonNode json(String text) throws Exception {
