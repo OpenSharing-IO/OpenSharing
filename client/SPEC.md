@@ -2,7 +2,7 @@
 
 | Property | Value |
 | --- | --- |
-| Revision | `0.54-draft` |
+| Revision | `0.55-draft` |
 | Updated | `2026-12-23` |
 | Authority | [Issue #253](https://github.com/OpenSharing-IO/OpenSharing/issues/253) |
 | Scope | Profile-based creation, one-page share listing, shared GET transport, and close |
@@ -109,14 +109,20 @@ Common error accessors apply to every SDK error:
 
 SDK category and message are strings. Unavailable fields are Python `None` / Java `null`; Java HTTP status uses nullable `Integer`, and nullable field/server-code accessors return `String`. The SDK category is distinct from the server's protocol code. Populate `field` where a contract specifies one; otherwise leave it absent. Retain received HTTP metadata according to the transport contracts.
 
-Callers/tests inspect the structured fields. SDK validation messages use fixed templates; native OS/parser diagnostics are non-normative and must be sanitized before inclusion. No raw profile excerpts or unsafe exception causes in public error/log output.
+Callers/tests inspect the structured fields. SDK validation messages use fixed templates; native diagnostic wording is non-normative. Public errors/logs exclude raw profile excerpts and unsafe exception causes; local file-I/O causes follow the `FILE_READ` policy below.
+
+For `FILE_READ`, retain the original local file-I/O exception as the cause:
+Java `getCause()`, Python `__cause__`. It supplies the filesystem failure reason;
+the SDK code, fixed message, and absent field/HTTP metadata remain unchanged.
+Native cause types and wording are language/OS-specific diagnostics. Parsing
+and HTTP failures retain their existing cause-sanitization rules.
 
 Runtime error code, field, HTTP status, and server error code form the stable cross-language contract. Runtime messages must safely describe the failure; exact phrasing is non-normative. Specified validation messages, retained server messages, and the HTTP fallback template keep their existing contracts.
 
 | Category | Trigger | Required context |
 | --- | --- | --- |
 | `INVALID_ARGUMENT` | Invalid options, page-request arguments, or model-constructor collections. | Canonical field and fixed message from the applicable contract. |
-| `FILE_READ` | Missing/unreadable file or read failure. | Path and failure reason. |
+| `FILE_READ` | Missing/unreadable file or read failure. | Path in the fixed SDK message; failure reason in the original local I/O cause. |
 | `INVALID_JSON` | Invalid UTF-8, malformed JSON, or duplicate object keys. | Reason; position if available; omit source text. |
 | `INVALID_PROFILE` | Non-object root; missing/null required field; invalid field type/value. | Field when applicable; reason; omit credential values. |
 | `UNSUPPORTED_PROFILE_VERSION` | Integer version outside supported set. | Received/supported versions; upgrade guidance for newer versions. |
@@ -603,7 +609,7 @@ The creation-case proposal label is retained from the working draft; accepted pr
 | ID | Input / condition | Required result |
 | --- | --- | --- |
 | C01 | None | Client returned; configuration retained. |
-| C02 | File missing / permission denied | `FILE_READ`. |
+| C02 | File missing / permission denied | `FILE_READ` with fixed SDK message and original local file-I/O cause; native cause distinguishes the failures. Field, HTTP status, and server code are absent. |
 | C03 | Invalid UTF-8 / malformed JSON | `INVALID_JSON`. |
 | C04 | Root replaced by `[]` | `INVALID_PROFILE`. |
 | C05 | Remove each required field individually | `INVALID_PROFILE`, identifying that field. |
