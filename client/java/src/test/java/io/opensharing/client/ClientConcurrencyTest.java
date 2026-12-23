@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import io.opensharing.client.ClientTestSupport.HttpClient;
 import io.opensharing.client.ClientTestSupport.Response;
+import io.opensharing.client.internal.ExpirationTime;
 import io.opensharing.client.internal.Profile;
 import io.opensharing.client.internal.Transport;
 import java.time.Clock;
@@ -265,7 +266,13 @@ class ClientConcurrencyTest {
           }
         };
     Profile original = ClientTestSupport.PROFILE;
-    Profile profile = new Profile(1, original.endpoint(), original.bearerToken(), expiration, null);
+    Profile profile =
+        new Profile(
+            1,
+            original.endpoint(),
+            original.bearerToken(),
+            ExpirationTime.fromInstant(expiration),
+            null);
     CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
     try (Fixture fixture = new Fixture(profile, clock, seconds -> fail("Unexpected retry"))) {
       fixture.http.exchange =
