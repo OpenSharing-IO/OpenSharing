@@ -11,6 +11,8 @@ import io.opensharing.auth.ProviderTokenDecorator;
 import io.opensharing.catalog.CatalogConnector;
 import io.opensharing.catalog.local.LocalCatalogConnector;
 import io.opensharing.catalog.local.LocalCatalogLoader;
+import io.opensharing.catalog.polaris.PolarisCatalogConnector;
+import io.opensharing.catalog.polaris.PolarisConfig;
 import io.opensharing.config.ServerProperties;
 import io.opensharing.config.ServerProperties.Property;
 import io.opensharing.http.ApiExceptionHandler;
@@ -158,8 +160,8 @@ public final class OpenSharingServer implements AutoCloseable {
   }
 
   /**
-   * Builds the catalog connector named by {@code catalog.type}, in any case. This build ships only
-   * {@code local}, and fails on any other type.
+   * Builds the catalog connector named by {@code catalog.type}, in any case. This build ships
+   * {@code local} and {@code polaris}, and fails on any other type.
    */
   static CatalogConnector catalog(ServerProperties properties) {
     String type = properties.get(Property.CATALOG_TYPE);
@@ -167,10 +169,12 @@ public final class OpenSharingServer implements AutoCloseable {
       case LocalCatalogConnector.NAME ->
           new LocalCatalogConnector(
               LocalCatalogLoader.load(properties.get(Property.LOCAL_CATALOG_FILE)));
+      case PolarisCatalogConnector.NAME ->
+          PolarisCatalogConnector.create(PolarisConfig.from(properties));
       default ->
           throw new IllegalStateException(
               "unknown catalog.type '" + type + "'; this build ships '"
-                  + LocalCatalogConnector.NAME + "'");
+                  + LocalCatalogConnector.NAME + "' and '" + PolarisCatalogConnector.NAME + "'");
     };
   }
 }
