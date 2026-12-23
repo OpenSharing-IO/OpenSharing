@@ -1,8 +1,8 @@
 # OpenSharing Python client
 
 Python 3.10+. Import public types from `opensharing`.
-Currently provides the value types, options, and errors for issue [#253].
-Profile loading and server operations follow in separate changes.
+Provides value types, options, errors, and internal profile loading for issue [#253].
+The public client and server operations follow in separate changes.
 
 ```sh
 python -m pip install -e '.[test]'
