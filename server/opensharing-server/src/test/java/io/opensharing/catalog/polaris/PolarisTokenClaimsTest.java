@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
@@ -12,11 +13,24 @@ import org.junit.jupiter.api.Test;
 class PolarisTokenClaimsTest {
 
   @Test
-  void readsThePrincipalOfATokenPolarisIssued() {
+  void readsThePrincipalScopeAndExpiryOfATokenPolarisIssued() {
     assertEquals(
-        Optional.of(new PolarisTokenClaims(42, "alice")),
+        Optional.of(
+            new PolarisTokenClaims(
+                42,
+                "alice",
+                "PRINCIPAL_ROLE:ALL",
+                Instant.ofEpochSecond(PolarisAuthorizeTest.EXP))),
         PolarisTokenClaims.of(
             PolarisAuthorizeTest.token("polaris", 42, "alice", "PRINCIPAL_ROLE:ALL")));
+  }
+
+  @Test
+  void readsATokenWithoutAScopeOrExpiry() {
+    assertEquals(
+        Optional.of(new PolarisTokenClaims(42, "alice", null, null)),
+        PolarisTokenClaims.of(
+            jwt("{\"iss\": \"polaris\", \"sub\": \"alice\", \"principalId\": 42}")));
   }
 
   @Test

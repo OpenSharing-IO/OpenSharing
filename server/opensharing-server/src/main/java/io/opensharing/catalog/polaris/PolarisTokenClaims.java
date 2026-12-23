@@ -3,6 +3,7 @@ package io.opensharing.catalog.polaris;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.Optional;
 
@@ -15,8 +16,11 @@ import java.util.Optional;
  * @param principalId Polaris's id for the principal, which a new principal of the same name
  *     doesn't get
  * @param principalName the principal's name
+ * @param scope the principal roles the token carries, such as {@code PRINCIPAL_ROLE:ALL}; null if
+ *     it names none
+ * @param expiresAt when the token expires; null if it doesn't say
  */
-record PolarisTokenClaims(long principalId, String principalName) {
+record PolarisTokenClaims(long principalId, String principalName, String scope, Instant expiresAt) {
 
   private static final String ISSUER = "polaris";
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -45,6 +49,14 @@ record PolarisTokenClaims(long principalId, String principalName) {
         || principalName.isBlank()) {
       return Optional.empty();
     }
-    return Optional.of(new PolarisTokenClaims(principalId.asLong(), principalName));
+    JsonNode expiresAt = claims.get("exp");
+    return Optional.of(
+        new PolarisTokenClaims(
+            principalId.asLong(),
+            principalName,
+            claims.path("scope").asText(null),
+            expiresAt != null && expiresAt.canConvertToLong()
+                ? Instant.ofEpochSecond(expiresAt.asLong())
+                : null));
   }
 }

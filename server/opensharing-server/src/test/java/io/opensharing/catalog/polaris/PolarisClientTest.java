@@ -83,6 +83,44 @@ class PolarisClientTest {
   }
 
   @Test
+  void exchangesATokenForOneScopedToARole() {
+    polaris.on("POST", PolarisClient.TOKEN_PATH, Reply.ok(PolarisResponses.token("scoped", 60)));
+
+    assertEquals("scoped", client.exchange("provider-token", "PRINCIPAL_ROLE:share_creator"));
+
+    Request request = polaris.requests().get(0);
+    assertEquals("provider-token", request.bearerToken());
+    assertEquals(
+        "urn:ietf:params:oauth:grant-type:token-exchange", request.form().get("grant_type"));
+    assertEquals("provider-token", request.form().get("subject_token"));
+    assertEquals(
+        "urn:ietf:params:oauth:token-type:access_token", request.form().get("subject_token_type"));
+    assertEquals("PRINCIPAL_ROLE:share_creator", request.form().get("scope"));
+  }
+
+  @Test
+  void reportsARefusedExchangeWithPolarisReason() {
+    polaris.on("POST", PolarisClient.TOKEN_PATH, Reply.oauthError(400, "invalid_scope"));
+
+    PolarisException refused =
+        assertThrows(
+            PolarisException.class, () -> client.exchange("provider-token", "PRINCIPAL_ROLE:x"));
+    assertEquals(400, refused.status());
+    assertEquals("invalid_scope", refused.errorType());
+  }
+
+  @Test
+  void failsAnExchangeThatPolarisCannotServe() {
+    polaris.on("POST", PolarisClient.TOKEN_PATH, Reply.error(503, "ServiceUnavailableException"));
+
+    assertEquals(
+        503,
+        assertThrows(
+                PolarisException.class, () -> client.exchange("provider-token", "PRINCIPAL_ROLE:x"))
+            .status());
+  }
+
+  @Test
   void loadsATableWithItsCredentialsAndReferencedSnapshotsOnly() {
     polaris.on(
         "GET",
