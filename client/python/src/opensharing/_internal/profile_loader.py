@@ -1,16 +1,18 @@
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
+from decimal import Decimal
 from os import PathLike
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..errors import OpenSharingError
+from .expiration import ExpirationTime
 from .profile import Profile
 
 _TIMESTAMP = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-9]{2}:[0-9]{2}"
-    r"(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})"
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-9]{2}:[0-9]{2})"
+    r"(?:\.([0-9]+))?(Z|[+-][0-9]{2}:[0-9]{2})"
 )
 
 
@@ -72,25 +74,27 @@ def _url(value: str, field: str) -> str:
     return value.rstrip("/")
 
 
-def _expiration(value: str) -> datetime:
+def _expiration(value: str) -> ExpirationTime:
     try:
-        if not _TIMESTAMP.fullmatch(value):
+        match = _TIMESTAMP.fullmatch(value)
+        if match is None:
             raise ValueError
-        if value.endswith("Z"):
-            local, offset = value[:-1], timedelta()
-        else:
-            local, suffix = value[:-6], value[-6:]
+        local, fraction, suffix = match.groups()
+        offset = 0
+        if suffix != "Z":
             hours, minutes = int(suffix[1:3]), int(suffix[4:])
             if hours > 23 or minutes > 59:
                 raise ValueError
-            offset = timedelta(hours=hours, minutes=minutes)
+            offset = (hours * 60 + minutes) * 60
             if suffix[0] == "-":
                 offset = -offset
-        if "." in local:
-            seconds, fraction = local.split(".")
-            local = seconds + "." + fraction.ljust(6, "0")
-        return (datetime.fromisoformat(local) - offset).replace(tzinfo=timezone.utc)
-    except (ValueError, OverflowError):
+        whole = ExpirationTime.from_datetime(
+            datetime.fromisoformat(local).replace(tzinfo=timezone.utc)
+        )
+        return ExpirationTime(
+            whole.epoch_second - offset, Decimal("0." + (fraction or "0"))
+        )
+    except ValueError:
         raise _error("expirationTime", "Invalid expirationTime timestamp.") from None
 
 

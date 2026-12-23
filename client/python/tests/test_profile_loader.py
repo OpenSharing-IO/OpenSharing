@@ -1,10 +1,12 @@
 import json
 import traceback
 from datetime import datetime, timezone
+from decimal import Decimal, localcontext
 
 import pytest
 
 from opensharing import OpenSharingError
+from opensharing._internal.expiration import ExpirationTime
 from opensharing._internal.profile_loader import load_profile
 
 
@@ -36,8 +38,8 @@ def test_basic_normalization_and_optional_fields(profile_file):
     )
     assert profile.endpoint == "https://provider.example/Open//Sharing%2F"
     assert profile.iceberg_endpoint == profile.endpoint + "/iceberg"
-    assert profile.expiration_time == datetime(
-        2026, 12, 31, 12, 0, 0, 123456, timezone.utc
+    assert profile.expiration_time == ExpirationTime.from_datetime(
+        datetime(2026, 12, 31, 12, 0, 0, 123456, timezone.utc)
     )
     assert profile.bearer_token == "TEST_ONLY_TOKEN"
     assert "TEST_ONLY_TOKEN" not in repr(profile)
@@ -80,19 +82,45 @@ def test_invalid_urls_are_safe(profile_file, value, field):
 
 
 @pytest.mark.parametrize(
-    "value",
+    "value, expected",
     [
-        "2026-12-31T12:00:00Z",
-        "2026-12-31T12:00:00.1Z",
-        "2026-12-31T12:00:00.123456Z",
-        "2000-01-01T00:00:00Z",
+        ("2026-12-31T12:00:00Z", datetime(2026, 12, 31, 12, tzinfo=timezone.utc)),
+        (
+            "2026-12-31T12:00:00.1Z",
+            datetime(2026, 12, 31, 12, microsecond=100000, tzinfo=timezone.utc),
+        ),
+        (
+            "2026-12-31T12:00:00.123456Z",
+            datetime(2026, 12, 31, 12, microsecond=123456, tzinfo=timezone.utc),
+        ),
+        ("2000-01-01T00:00:00Z", datetime(2000, 1, 1, tzinfo=timezone.utc)),
     ],
 )
-def test_expiration_is_parsed_without_checking_current_time(profile_file, value):
-    assert (
-        load_profile(profile_file(expirationTime=value)).expiration_time.tzinfo
-        == timezone.utc
+def test_expiration_is_parsed_without_checking_current_time(
+    profile_file, value, expected
+):
+    assert load_profile(profile_file(expirationTime=value)).expiration_time == (
+        ExpirationTime.from_datetime(expected)
     )
+
+
+@pytest.mark.parametrize("precision", [7, 9, 12, 512])
+def test_unlimited_fraction_and_offset_equivalence(profile_file, precision):
+    digits = ("123456789" * ((precision + 8) // 9))[:precision]
+    second = ExpirationTime.from_datetime(
+        datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
+    ).epoch_second
+    expected = ExpirationTime(second, Decimal("0." + digits))
+    with localcontext() as context:
+        context.prec = 2
+        for value in [
+            f"2026-12-31T12:00:00.{digits}Z",
+            f"2026-12-31T14:00:00.{digits}+02:00",
+        ]:
+            assert (
+                load_profile(profile_file(expirationTime=value)).expiration_time
+                == expected
+            )
 
 
 @pytest.mark.parametrize(
@@ -101,7 +129,9 @@ def test_expiration_is_parsed_without_checking_current_time(profile_file, value)
         "invalid",
         "2026-12-31T12:00:00",
         "2026-02-30T12:00:00Z",
-        "2026-12-31T12:00:00.1234567Z",
+        "2026-12-31T12:00:00+0200",
+        "2026-12-31T12:00Z",
+        "2026-12-31",
         "2026-12-31T12:00:00.Z",
         "2026-12-31t12:00:00z",
         "2026-12-31T24:00:00Z",
