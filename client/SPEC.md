@@ -2,7 +2,7 @@
 
 | Property | Value |
 | --- | --- |
-| Revision | `0.52-draft` |
+| Revision | `0.53-draft` |
 | Updated | `2026-12-23` |
 | Authority | [Issue #253](https://github.com/OpenSharing-IO/OpenSharing/issues/253) |
 | Scope | Profile-based creation, one-page share listing, shared GET transport, and close |
@@ -132,7 +132,6 @@ Profile message templates:
 | Wrong field type | `Invalid type for profile field: {field}.` |
 | Empty required string | `Profile field must not be empty: {field}.` |
 | Invalid URL | `Invalid URL for profile field: {field}.` |
-| Iceberg endpoint mismatch | `icebergEndpoint must equal endpoint + '/iceberg'.` |
 | Invalid timestamp | `Invalid expirationTime timestamp.` |
 | Unsupported integer version | `Unsupported profile version: {version}. Supported versions: [1].` Append ` Upgrade the client.` when version > 1. |
 
@@ -190,7 +189,7 @@ Supported version set, URL/timestamp rules, null handling, and duplicate-key pol
 | 2 | `endpoint` | String | Yes | Apply URL rules below; retain normalized value. |
 | 3 | `bearerToken` | String | Yes | Nonempty; preserve exact value. |
 | 4 | `expirationTime` | String | No | Apply timestamp rules below; retain the parsed UTC instant. |
-| 5 | `icebergEndpoint` | String | No | If supplied, apply URL rules below and require equality with normalized `endpoint` + `/iceberg`. |
+| 5 | `icebergEndpoint` | String | No | If supplied, apply URL rules below and retain the normalized URL. Do not compare it with `endpoint`. |
 
 ### URL validation and normalization
 
@@ -201,7 +200,10 @@ Apply to `endpoint` and a supplied `icebergEndpoint`, in order. Failure: `INVALI
 | 1 | Require an absolute HTTP/HTTPS URL with a host. Optional port and path prefix are allowed. |
 | 2 | Reject query and fragment components, including empty `?` or `#` suffixes. Reject embedded username/password information. |
 | 3 | Remove all trailing `/` characters from the URL path. Preserve the remaining address exactly; do not decode/re-encode paths or remove internal slashes. |
-| 4 | For `icebergEndpoint`, compare normalized strings exactly: supplied value must equal normalized `endpoint` + `/iceberg`. |
+
+The protocol requires servers to advertise `{endpoint}/iceberg`. This client
+retains the optional URL without enforcing that relationship because it does
+not use the field.
 
 Examples: `https://provider.example/open-sharing///` → `https://provider.example/open-sharing`; `https://provider.example/` → `https://provider.example`. Validation performs no DNS lookup or connection attempt.
 
@@ -604,7 +606,7 @@ The creation-case proposal label is retained from the working draft; accepted pr
 | C08 | Endpoint/token replaced by empty string or wrong type | `INVALID_PROFILE`, identifying that field. |
 | C09 | Add `"futureField":true` | Client returned. |
 | C10 | Add matching Iceberg endpoint, no trailing slash | Client returned. |
-| C11 | Add a different Iceberg endpoint | `INVALID_PROFILE`, field=`icebergEndpoint`. |
+| C11 | Supply a valid Iceberg URL with different host case, an explicit default port, different percent-escape case, or a different host/path | Accept; retain its normalized URL without comparing it with `endpoint`. |
 | C12 | Add `"expirationTime":"invalid"` | `INVALID_PROFILE`, field=`expirationTime`. |
 | C13 | Create two clients from distinct valid profiles | Independent endpoints and tokens retained. |
 | C14 | Render profile/client and capture error logs | `TEST_ONLY_TOKEN` absent. |
