@@ -4,10 +4,13 @@ from datetime import datetime, timezone
 import pytest
 
 from opensharing._internal.profile import Profile
+from opensharing._internal.expiration import ExpirationTime
 
 
 def test_profile_retains_configuration_without_rendering_token():
-    expiration = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    expiration = ExpirationTime.from_datetime(
+        datetime(2026, 12, 31, tzinfo=timezone.utc)
+    )
     profile = Profile(
         1,
         "https://provider.example/open-sharing",
