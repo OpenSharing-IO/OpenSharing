@@ -180,14 +180,28 @@ public final class PolarisCatalogConnector implements CatalogConnector {
   }
 
   /**
-   * Runs {@code call} with the server's token, which is fetched outside the mapping of the call's
-   * failures: a token Polaris won't issue is the catalog's failure, never the table's.
+   * Runs {@code call} with the server's token, and once more with a new one when Polaris rejects
+   * it, as it does a token that expired early or whose principal's credentials were rotated. A
+   * token Polaris won't issue is the catalog's failure, never the table's, so tokens are fetched
+   * outside the mapping of the call's failures.
    */
   private <T> T asServer(Asset asset, AuthContext auth, Function<String, T> call) {
     String token = serverToken.get();
     try {
       return call.apply(token);
+    } catch (PolarisException rejected) {
+      if (rejected.status() != 401) {
+        throw serverFailure(asset, auth, rejected);
+      }
+      serverToken.invalidate(token);
+    }
+    String renewed = serverToken.get();
+    try {
+      return call.apply(renewed);
     } catch (PolarisException failed) {
+      if (failed.status() == 401) {
+        throw new CatalogException("Polaris rejected the OpenSharing server's token", failed);
+      }
       throw serverFailure(asset, auth, failed);
     }
   }
