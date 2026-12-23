@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opensharing.catalog.polaris.FakePolaris.Reply;
 import io.opensharing.catalog.polaris.FakePolaris.Request;
+import io.opensharing.catalog.polaris.PolarisClient.Answer;
 import io.opensharing.catalog.polaris.PolarisClient.LoadedTable;
 import io.opensharing.catalog.polaris.PolarisStorageCredentials.Vended;
 import io.opensharing.exception.CatalogException;
@@ -167,6 +168,16 @@ class PolarisClientTest {
             + TABLE_PATH
             + " with 404 NoSuchTableException: NoSuchTableException from the fake",
         missing.getMessage());
+  }
+
+  @Test
+  void answersAGetWithItsStatusAndErrorType() {
+    String path = PolarisClient.MANAGEMENT_API + "/principal-roles/service_admin";
+    polaris.on("GET", path, Reply.error(403, "ForbiddenException"));
+    assertEquals(new Answer(403, "ForbiddenException"), client.get(path, "provider-token"));
+
+    polaris.on("GET", path, Reply.ok("{\"name\": \"service_admin\"}"));
+    assertEquals(new Answer(200, null), client.get(path, "provider-token"));
   }
 
   @Test
