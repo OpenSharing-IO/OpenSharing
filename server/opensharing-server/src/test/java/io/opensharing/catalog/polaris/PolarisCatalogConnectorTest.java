@@ -46,6 +46,10 @@ class PolarisCatalogConnectorTest {
   private static final AuthContext FOR_RECIPIENT =
       new AuthContext("opensharing-server", UserContext.fromUserIdAndName("42", null));
 
+  /** A provider's own request, which carries their Polaris token. */
+  private static final AuthContext PROVIDER =
+      new AuthContext("opensharing-server", new UserContext("42", "provider-token", "alice"));
+
   private static final ObjectMapper JSON = new ObjectMapper();
 
   private static FakePolaris polaris;
@@ -147,6 +151,69 @@ class PolarisCatalogConnectorTest {
   }
 
   @Test
+  void checksAProvidersAccessAsTheProviderAndReadsTheTableAsTheServer() {
+    serveTable(PolarisResponses.metadata());
+
+    ResolvedAsset resolved =
+        connector.resolveAsset(ASSET, ResolveOptions.WITH_READ_CREDENTIALS, PROVIDER);
+
+    List<Request> loads = polaris.requests("GET", TABLE_PATH);
+    assertEquals(
+        List.of("provider-token", "server-token-1"),
+        loads.stream().map(Request::bearerToken).toList());
+    // Polaris vends credentials only to a caller who may read the table's data.
+    assertEquals("vended-credentials", loads.get(0).header("x-iceberg-access-delegation"));
+    // The credentials vended to the provider may allow writes, so none of them come back.
+    StorageCredentials credentials =
+        only(((TableProperties) resolved.additionalProperties()).readCredentials());
+    assertEquals("server-key", credentials.credentials().get(StorageCredentials.ACCESS_KEY_ID));
+  }
+
+  @Test
+  void refusesATableTheProviderMayNotRead() {
+    polaris.on("GET", TABLE_PATH, Reply.error(403, "ForbiddenException"));
+
+    assertThrows(
+        AssetAccessDeniedException.class,
+        () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, PROVIDER));
+    assertEquals(
+        List.of("provider-token"),
+        polaris.requests("GET", TABLE_PATH).stream().map(Request::bearerToken).toList());
+  }
+
+  @Test
+  void reportsAProviderTokenPolarisRejectsAsUnauthenticated() {
+    polaris.on("GET", TABLE_PATH, Reply.error(401, "NotAuthorizedException"));
+
+    assertThrows(
+        CatalogAuthenticationException.class,
+        () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, PROVIDER));
+  }
+
+  @Test
+  void refusesATableReplacedWhileItIsBeingAdded() {
+    polaris.on(
+        "GET",
+        TABLE_PATH,
+        request ->
+            Reply.ok(
+                PolarisResponses.loadTable(
+                    PolarisResponses.metadata(
+                        PolarisResponses.LOCATION,
+                        "provider-token".equals(request.bearerToken())
+                            ? PolarisResponses.TABLE_UUID
+                            : "another-uuid",
+                        "{}"))));
+
+    CatalogException failed =
+        assertThrows(
+            CatalogException.class,
+            () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, PROVIDER));
+    assertEquals(
+        "Polaris table '" + TABLE + "' was replaced while it was being added", failed.getMessage());
+  }
+
+  @Test
   void refusesATableThatPolarisReturnsWithoutAMetadataLocation() {
     polaris.on(
         "GET",
@@ -177,6 +244,26 @@ class PolarisCatalogConnectorTest {
       assertEquals(
           "Polaris returned table '" + TABLE + "' without a " + missing[0], failed.getMessage());
     }
+  }
+
+  @Test
+  void reportsAProvidersLoadWithoutATableUuidAsSuch() {
+    polaris.on(
+        "GET",
+        TABLE_PATH,
+        request ->
+            Reply.ok(
+                PolarisResponses.loadTable(
+                    "provider-token".equals(request.bearerToken())
+                        ? PolarisResponses.metadata().replace("\"table-uuid\"", "\"no-uuid\"")
+                        : PolarisResponses.metadata())));
+
+    CatalogException failed =
+        assertThrows(
+            CatalogException.class,
+            () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, PROVIDER));
+    assertEquals(
+        "Polaris returned table '" + TABLE + "' without a table-uuid", failed.getMessage());
   }
 
   @Test
@@ -224,6 +311,11 @@ class PolarisCatalogConnectorTest {
             CatalogException.class,
             () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, FOR_RECIPIENT));
     assertFalse(failed instanceof CatalogAuthenticationException);
+    assertEquals("Polaris rejected the OpenSharing server's token", failed.getMessage());
+    // Retried once, with a new token, and no more.
+    assertEquals(
+        List.of("server-token-1", "server-token-2"),
+        polaris.requests("GET", TABLE_PATH).stream().map(Request::bearerToken).toList());
   }
 
   @Test
@@ -356,20 +448,21 @@ class PolarisCatalogConnectorTest {
   }
 
   @Test
-  void vendsTheServersCredentialsForTheSharedTable() {
+  void vendsTheServersCredentialsForTheSharedTableWhoeverAsks() {
     serveTable(PolarisResponses.metadata());
 
-    StorageCredentials credentials =
-        only(
-            connector.getStorageCredentials(
-                request(PolarisResponses.TABLE_UUID, null), FOR_RECIPIENT));
+    for (AuthContext auth : List.of(FOR_RECIPIENT, PROVIDER)) {
+      StorageCredentials credentials =
+          only(connector.getStorageCredentials(request(PolarisResponses.TABLE_UUID, null), auth));
 
-    assertEquals(PolarisResponses.LOCATION, credentials.prefix());
-    assertEquals("server-key", credentials.credentials().get(StorageCredentials.ACCESS_KEY_ID));
-    Request load = only(polaris.requests("GET", TABLE_PATH));
-    assertEquals("server-token-1", load.bearerToken());
-    assertEquals("snapshots=refs", load.query());
-    assertEquals("vended-credentials", load.header("x-iceberg-access-delegation"));
+      assertEquals(PolarisResponses.LOCATION, credentials.prefix());
+      assertEquals("server-key", credentials.credentials().get(StorageCredentials.ACCESS_KEY_ID));
+    }
+    for (Request load : polaris.requests("GET", TABLE_PATH)) {
+      assertEquals("server-token-1", load.bearerToken());
+      assertEquals("snapshots=refs", load.query());
+      assertEquals("vended-credentials", load.header("x-iceberg-access-delegation"));
+    }
   }
 
   @Test
@@ -405,12 +498,15 @@ class PolarisCatalogConnectorTest {
         refused.getMessage());
     // A location that only starts with the table's, or contains it, isn't the table's.
     for (String outside : List.of(PolarisResponses.LOCATION + "-old", "s3://bucket/sales")) {
-      assertThrows(
-          CatalogException.class,
-          () ->
-              connector.getStorageCredentials(
-                  request(PolarisResponses.TABLE_UUID, outside), FOR_RECIPIENT),
-          outside);
+      CatalogException outsideRefused =
+          assertThrows(
+              CatalogException.class,
+              () ->
+                  connector.getStorageCredentials(
+                      request(PolarisResponses.TABLE_UUID, outside), FOR_RECIPIENT));
+      assertEquals(
+          "storage location '" + outside + "' is not part of table '" + TABLE + "'",
+          outsideRefused.getMessage());
     }
   }
 
