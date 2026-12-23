@@ -12,6 +12,7 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ProfileLoaderTest {
@@ -27,6 +28,14 @@ class ProfileLoaderTest {
 
   private Path write(ObjectNode data) throws Exception {
     return Files.writeString(directory.resolve("recipient.share"), data.toString());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"0001-01-01T00:00:00+23:59, -62135683140", "9999-12-31T23:59:59-23:59, 253402387139"})
+  void normalizesOffsetsWithoutCalendarOverflow(String value, long epochSecond) throws Exception {
+    assertEquals(
+        new ExpirationTime(epochSecond, BigDecimal.ZERO),
+        ProfileLoader.load(write(base().put("expirationTime", value))).expirationTime());
   }
 
   @Test
