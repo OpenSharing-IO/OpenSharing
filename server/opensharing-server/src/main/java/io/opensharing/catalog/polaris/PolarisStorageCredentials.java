@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeSet;
 
 /**
@@ -29,6 +30,10 @@ final class PolarisStorageCredentials {
   static final String S3_ENDPOINT = "s3.endpoint";
   static final String S3_PATH_STYLE_ACCESS = "s3.path-style-access";
   static final String CLIENT_REGION = "client.region";
+  static final String ADLS_SAS_TOKEN = "adls.sas-token";
+  static final String ADLS_SAS_TOKEN_EXPIRES_AT_MS = "adls.sas-token-expires-at-ms";
+  static final String GCS_OAUTH2_TOKEN = "gcs.oauth2.token";
+  static final String GCS_OAUTH2_TOKEN_EXPIRES_AT = "gcs.oauth2.token-expires-at";
 
   /** The S3 client settings Polaris returns in the top-level {@code config} only. */
   private static final List<String> S3_CLIENT_SETTINGS =
@@ -95,10 +100,25 @@ final class PolarisStorageCredentials {
       }
       return s3(prefix, s3);
     }
+    if (properties.containsKey(GCS_OAUTH2_TOKEN)) {
+      return new StorageCredentials(
+          prefix,
+          CloudProvider.GCP,
+          Map.of(StorageCredentials.OAUTH_TOKEN, require(properties, GCS_OAUTH2_TOKEN, prefix)),
+          expiration(properties, GCS_OAUTH2_TOKEN_EXPIRES_AT, prefix));
+    }
+    Optional<String> sasToken = sasTokenKey(prefix, properties);
+    if (sasToken.isPresent()) {
+      return new StorageCredentials(
+          prefix,
+          CloudProvider.AZURE,
+          Map.of(StorageCredentials.SAS_TOKEN, require(properties, sasToken.get(), prefix)),
+          expiration(properties, sasExpirationKey(prefix, properties), prefix));
+    }
     throw new CatalogException(
         "Polaris returned credentials for '"
             + prefix
-            + "' with no S3 secret; its properties are "
+            + "' with no S3, ADLS or GCS secret; its properties are "
             + new TreeSet<>(properties.keySet()));
   }
 
@@ -134,8 +154,53 @@ final class PolarisStorageCredentials {
         expiration(properties, S3_SESSION_TOKEN_EXPIRES_AT_MS, prefix));
   }
 
+  /**
+   * The property holding an ADLS credential's SAS token. Polaris keys it by the storage account's
+   * host, by its name, and bare, for different clients; the host's key is preferred.
+   */
+  private static Optional<String> sasTokenKey(String prefix, Map<String, String> properties) {
+    String byHost = ADLS_SAS_TOKEN + "." + accountHost(prefix);
+    if (properties.containsKey(byHost)) {
+      return Optional.of(byHost);
+    }
+    Optional<String> byAccount =
+        properties.keySet().stream()
+            .filter(key -> key.startsWith(ADLS_SAS_TOKEN + "."))
+            .sorted()
+            .findFirst();
+    if (byAccount.isPresent()) {
+      return byAccount;
+    }
+    return properties.containsKey(ADLS_SAS_TOKEN) ? Optional.of(ADLS_SAS_TOKEN) : Optional.empty();
+  }
+
+  /** The property holding an ADLS credential's expiration, which Polaris keys by the host. */
+  private static String sasExpirationKey(String prefix, Map<String, String> properties) {
+    String byHost = ADLS_SAS_TOKEN_EXPIRES_AT_MS + "." + accountHost(prefix);
+    if (properties.containsKey(byHost)) {
+      return byHost;
+    }
+    return properties.keySet().stream()
+        .filter(key -> key.startsWith(ADLS_SAS_TOKEN_EXPIRES_AT_MS + "."))
+        .sorted()
+        .findFirst()
+        .orElse(byHost);
+  }
+
+  /** The storage account host of an {@code abfss://container@host/path} prefix. */
+  private static String accountHost(String prefix) {
+    int separator = prefix.indexOf("://");
+    String rest = separator < 0 ? prefix : prefix.substring(separator + 3);
+    int slash = rest.indexOf('/');
+    String authority = slash < 0 ? rest : rest.substring(0, slash);
+    return authority.substring(authority.indexOf('@') + 1);
+  }
+
   private static boolean hasSecrets(Map<String, String> config) {
-    return config.containsKey(S3_ACCESS_KEY_ID);
+    return config.containsKey(S3_ACCESS_KEY_ID)
+        || config.containsKey(GCS_OAUTH2_TOKEN)
+        || config.keySet().stream()
+            .anyMatch(key -> key.equals(ADLS_SAS_TOKEN) || key.startsWith(ADLS_SAS_TOKEN + "."));
   }
 
   /**
