@@ -23,6 +23,7 @@ import io.opensharing.catalog.polaris.FakePolaris.Reply;
 import io.opensharing.catalog.polaris.FakePolaris.Request;
 import io.opensharing.exception.AssetAccessDeniedException;
 import io.opensharing.exception.AssetNotFoundException;
+import io.opensharing.exception.CatalogAuthenticationException;
 import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.UnsupportedAssetTypeException;
 import java.time.Clock;
@@ -134,6 +135,35 @@ class PolarisCatalogConnectorTest {
     assertThrows(
         AssetAccessDeniedException.class,
         () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, FOR_RECIPIENT));
+  }
+
+  @Test
+  void retriesWithANewServerTokenWhenPolarisRejectsTheCurrentOne() {
+    polaris.on(
+        "GET",
+        TABLE_PATH,
+        request ->
+            "server-token-1".equals(request.bearerToken())
+                ? Reply.error(401, "NotAuthorizedException")
+                : Reply.ok(PolarisResponses.loadTable(PolarisResponses.metadata())));
+
+    connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, FOR_RECIPIENT);
+
+    assertEquals(
+        List.of("server-token-1", "server-token-2"),
+        polaris.requests("GET", TABLE_PATH).stream().map(Request::bearerToken).toList());
+  }
+
+  @Test
+  void failsAsTheCatalogWhenPolarisRejectsTheServersNewTokenToo() {
+    polaris.on("GET", TABLE_PATH, Reply.error(401, "NotAuthorizedException"));
+
+    // Not as an authentication failure, which would read as the caller's own.
+    CatalogException failed =
+        assertThrows(
+            CatalogException.class,
+            () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, FOR_RECIPIENT));
+    assertFalse(failed instanceof CatalogAuthenticationException);
   }
 
   @Test
