@@ -1,5 +1,6 @@
 package io.opensharing.catalog.polaris;
 
+import io.opensharing.asset.table.StorageLocations;
 import io.opensharing.auth.AuthContext;
 import io.opensharing.auth.Privilege;
 import io.opensharing.auth.UserContext;
@@ -40,6 +41,13 @@ public final class PolarisCatalogConnector implements CatalogConnector {
   public static final String NAME = "polaris";
 
   private static final Logger log = LoggerFactory.getLogger(PolarisCatalogConnector.class);
+
+  /** Table properties that put an Iceberg table's data files somewhere other than its location. */
+  private static final List<String> DATA_PATH_PROPERTIES =
+      List.of("write.data.path", "write.object-storage.path", "write.folder-storage.path");
+
+  /** The table property that puts an Iceberg table's metadata somewhere other than its location. */
+  private static final String METADATA_PATH_PROPERTY = "write.metadata.path";
 
   private final PolarisClient polaris;
   private final PolarisAccessToken serverToken;
@@ -84,12 +92,30 @@ public final class PolarisCatalogConnector implements CatalogConnector {
         .build();
   }
 
-  /** Not implemented yet; nothing calls it until the server builds this connector. */
+  /**
+   * Read credentials for the table's location, as Polaris vends them to the server's principal,
+   * whoever the call is for. Polaris sets how long they last, so the request's {@code ttl} is not
+   * used.
+   */
   @Override
   public List<StorageCredentials> getStorageCredentials(
       CredentialRequest request, AuthContext auth) {
-    throw new UnsupportedOperationException(
-        "the " + NAME + " catalog does not vend credentials yet");
+    Asset asset = new Asset(request.assetType(), request.assetFullName());
+    PolarisTableName table = requireTable(asset);
+    // Polaris's credentials endpoint would be cheaper, but it doesn't return the table's uuid.
+    LoadedTable loaded =
+        asServer(asset, auth, token -> polaris.loadTable(table, token, true, true));
+    if (request.catalogAssetId() != null && !request.catalogAssetId().equals(loaded.uuid())) {
+      // The name now belongs to another table than the one shared.
+      throw new AssetNotFoundException(asset);
+    }
+    String location = requireLocation(asset, loaded);
+    String requested = request.storageLocation();
+    if (requested != null && !requested.isBlank() && !StorageLocations.same(requested, location)) {
+      throw new CatalogException(
+          "storage location '" + requested + "' is not part of table '" + asset.fullName() + "'");
+    }
+    return PolarisStorageCredentials.from(loaded.storageCredentials(), loaded.config(), location);
   }
 
   /** Not implemented yet; nothing calls it until the server builds this connector. */
@@ -109,14 +135,39 @@ public final class PolarisCatalogConnector implements CatalogConnector {
         .orElseThrow(() -> new AssetNotFoundException(asset));
   }
 
-  /** The table's location, under which the credentials Polaris vends are scoped. */
+  /**
+   * The table's location, under which the credentials Polaris vends are scoped. A table that keeps
+   * files elsewhere can't be read with them, so it can't be shared.
+   */
   private static String requireLocation(Asset asset, LoadedTable loaded) {
     String location = loaded.location();
     if (location == null || location.isBlank()) {
       throw new CatalogException(
           "Polaris returned table '" + asset.fullName() + "' without a location");
     }
+    Map<String, String> properties = loaded.properties();
+    for (String property : DATA_PATH_PROPERTIES) {
+      requireUnder(asset, location, property, properties.get(property));
+    }
+    requireUnder(asset, location, METADATA_PATH_PROPERTY, properties.get(METADATA_PATH_PROPERTY));
     return location;
+  }
+
+  private static void requireUnder(Asset asset, String location, String property, String path) {
+    if (path != null && !path.isBlank() && !StorageLocations.icebergCovers(location, path)) {
+      throw new UnsupportedAssetTypeException(
+          "table '"
+              + asset.fullName()
+              + "' keeps files outside its location '"
+              + location
+              + "', at its "
+              + property
+              + " '"
+              + path
+              + "', so the "
+              + NAME
+              + " catalog can't share it");
+    }
   }
 
   private static String requireUuid(Asset asset, LoadedTable loaded) {
