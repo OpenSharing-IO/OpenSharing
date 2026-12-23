@@ -42,6 +42,31 @@ or
 
 OpenSharing servers that share tables in Iceberg format may optionally provide an `icebergEndpoint` in the profile file. If provided, it must be `{endpoint}/iceberg`. Clients must not assume `icebergEndpoint` is present and should handle its absence gracefully.
 
+When supplied, `expirationTime` must be a complete date and time in the following
+form from the referenced [W3C date/time profile](https://www.w3.org/TR/NOTE-datetime):
+
+```text
+YYYY-MM-DDTHH:MM:SS[.fraction](Z|+HH:MM|-HH:MM)
+```
+
+Seconds and a timezone are required. The calendar date, clock time, and numeric
+offset must be valid under that profile; `T` and `Z` are literal uppercase
+characters. A fraction is optional. If present, it consists of a decimal point
+followed by one or more decimal digits, with no maximum number of digits.
+
+The timezone offset determines the UTC instant, and every fractional digit
+contributes to its exact value. Different representations of the same instant
+are equivalent.
+
+| Example | Meaning |
+| --- | --- |
+| `2026-12-31T12:00:00Z` | UTC, without a fractional second. |
+| `2026-12-31T14:00:00+02:00` | The same instant as the preceding example. |
+| `2026-12-31T12:00:00.123456789123Z` | Valid, with twelve fractional digits. |
+| `2026-12-31T12:00:00` | Invalid: timezone missing. |
+| `2026-12-31T14:00:00+0200` | Invalid: numeric offsets require a colon. |
+| `2026-12-31` | Invalid: time missing. |
+
 ## Names
 
 Share, Schema, and shared objects are identifiable by names. To ensure compatibility and avoid issues across different sharing servers, the following limitations apply for object names:
