@@ -193,7 +193,7 @@ public final class Transport implements AutoCloseable {
   }
 
   private void checkExpiration() {
-    if (profile.expirationTime() != null && !clock.instant().isBefore(profile.expirationTime())) {
+    if (profile.expirationTime() != null && profile.expirationTime().isExpiredAt(clock.instant())) {
       throw new OpenSharingException(
           "PROFILE_TOKEN_EXPIRED",
           "The profile's bearer token has expired.",

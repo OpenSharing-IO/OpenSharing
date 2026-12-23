@@ -5,12 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import com.sun.net.httpserver.HttpServer;
 import io.opensharing.client.ClientOptions;
 import io.opensharing.client.OpenSharingException;
 import java.io.FilterInputStream;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.NoRouteToHostException;
 import java.net.URI;
@@ -184,7 +186,9 @@ class TransportFailuresTest {
     AtomicInteger creations = new AtomicInteger();
     AtomicInteger sends = new AtomicInteger();
     List<Integer> waits = new ArrayList<>();
-    Profile profile = new Profile(1, PROFILE.endpoint(), PROFILE.bearerToken(), expiry, null);
+    Profile profile =
+        new Profile(
+            1, PROFILE.endpoint(), PROFILE.bearerToken(), ExpirationTime.fromInstant(expiry), null);
     try (Transport transport =
         new Transport(
             profile,
@@ -238,6 +242,38 @@ class TransportFailuresTest {
       assertEquals("{}", transport.get(List.of("shares"), Map.of(), value -> value).toString());
       assertEquals(2, sends.get());
       assertEquals(List.of(1), waits);
+    }
+  }
+
+  @Test
+  void exactFractionControlsDispatch() {
+    Instant boundary = Instant.parse("2030-01-01T00:00:00.123456Z");
+    AtomicReference<Instant> now = new AtomicReference<>(boundary);
+    AtomicInteger sends = new AtomicInteger();
+    ExpirationTime expiration =
+        new ExpirationTime(boundary.getEpochSecond(), new BigDecimal("0.123456000000000001"));
+    Profile profile = new Profile(1, PROFILE.endpoint(), PROFILE.bearerToken(), expiration, null);
+    try (Transport transport =
+        new Transport(
+            profile,
+            ClientOptions.builder().build(),
+            () ->
+                client(
+                    request -> {
+                      sends.incrementAndGet();
+                      return new Response(200, "{}", false);
+                    }),
+            clock(now),
+            seconds -> fail("Unexpected retry"))) {
+      transport.get(List.of("shares"), Map.of(), value -> value);
+      assertEquals(1, sends.get());
+      now.set(boundary.plusNanos(1));
+      OpenSharingException error =
+          assertThrows(
+              OpenSharingException.class,
+              () -> transport.get(List.of("shares"), Map.of(), value -> value));
+      assertEquals("PROFILE_TOKEN_EXPIRED", error.getCode());
+      assertEquals(1, sends.get());
     }
   }
 
