@@ -2,7 +2,7 @@
 
 | Property | Value |
 | --- | --- |
-| Revision | `0.53-draft` |
+| Revision | `0.54-draft` |
 | Updated | `2026-12-23` |
 | Authority | [Issue #253](https://github.com/OpenSharing-IO/OpenSharing/issues/253) |
 | Scope | Profile-based creation, one-page share listing, shared GET transport, and close |
@@ -220,18 +220,22 @@ Examples: `https://provider.example/open-sharing///` → `https://provider.examp
 
 ### Timestamp validation and normalization
 
+Format authority: [profile timestamp clarification #296](https://github.com/OpenSharing-IO/OpenSharing/pull/296), pending protocol review.
+
 Applies to a supplied, non-null `expirationTime`. Null is treated as absent.
 
 | Item | Rule |
 | --- | --- |
 | Shape | Entire string matches `YYYY-MM-DDTHH:MM:SS[.fraction](Z|+HH:MM|-HH:MM)`; literal uppercase `T` and `Z`. |
-| Fraction | Optional; if present, 1–6 decimal digits. Reject excess precision rather than truncate or round. |
+| Fraction | Optional; if present, one or more decimal digits with no maximum. Preserve the exact value; do not truncate or round. |
 | Values | Require a valid calendar date, clock time, and explicit UTC offset. |
 | Normalization | Convert to an offset-aware UTC instant without losing fractional value. Textual zero-padding need not be retained. Never interpret using the machine's local timezone. |
 | Missing field | Accept; no profile-declared expiration. |
 | Invalid value | `INVALID_PROFILE`, field=`expirationTime`. |
 | Check timing | Parse during `CREATE_CLIENT`; evaluate expiration before request dispatch. A past timestamp does not itself fail client creation. |
 | Expired predicate | `now_utc >= expiration_utc`. |
+| Internal value | Retain whole UTC epoch seconds and a separate exact decimal fraction: Java `BigDecimal`, Python `Decimal`. Native date/time types validate calendar components and provide clocks. |
+| Exact comparison | Compare whole seconds, then fractions. Convert clock readings without floating-point arithmetic. Python decimal context precision must not affect parsing or comparison. |
 
 Equivalent values: `2026-12-31T12:00:00Z` and `2026-12-31T14:00:00+02:00`. Use standard date/time libraries with the common shape/precision checks.
 
@@ -623,7 +627,7 @@ The creation-case proposal label is retained from the working draft; accepted pr
 | C25 | Expiration = `2026-12-31T12:00:00Z`, `2026-12-31T12:00:00.1Z`, or `2026-12-31T12:00:00.123456Z` | Accept each timestamp; retain exact fractional value. |
 | C26 | Expiration = `2026-12-31T12:00:00Z` versus `2026-12-31T14:00:00+02:00` | Both normalize to the same UTC instant. |
 | C27 | Expiration = `2026-12-31T12:00:00` | `INVALID_PROFILE`, field=`expirationTime`; timezone missing. |
-| C28 | Expiration = `2026-12-31T12:00:00.1234567Z` | `INVALID_PROFILE`, field=`expirationTime`; excess precision. |
+| C28 | Expiration has 7, 9, 12, or 512 fractional digits | Accept; retain the exact instant, independently of native timestamp precision and Python decimal context. |
 | C29 | Expiration = `2026-02-30T12:00:00Z` | `INVALID_PROFILE`, field=`expirationTime`; invalid date. |
 | C30 | Expiration = `2026-12-31T12:00:00.Z` | `INVALID_PROFILE`, field=`expirationTime`; empty fraction. |
 | C31 | Expiration is valid but earlier than the test clock | Client creation succeeds; no request or expiry failure during initialization. |

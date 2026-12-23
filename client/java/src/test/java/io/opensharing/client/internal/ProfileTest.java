@@ -10,7 +10,8 @@ import org.junit.jupiter.api.Test;
 class ProfileTest {
   @Test
   void retainsConfigurationWithoutRenderingToken() {
-    Instant expiration = Instant.parse("2026-12-31T12:00:00.123456Z");
+    ExpirationTime expiration =
+        ExpirationTime.fromInstant(Instant.parse("2026-12-31T12:00:00.123456Z"));
     Profile profile =
         new Profile(
             1,
