@@ -1,4 +1,6 @@
+import errno
 import json
+import os
 import traceback
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
@@ -290,9 +292,30 @@ def test_json_boundary_releases_file(tmp_path, raw, code, message):
     path.unlink()
 
 
-def test_file_read_error(tmp_path):
+def test_missing_file_retains_cause(tmp_path):
     path = tmp_path / "missing.share"
-    assert_error(path, "FILE_READ", None, f"Cannot read profile file: {path}.")
+    error = assert_error(path, "FILE_READ", None, f"Cannot read profile file: {path}.")
+    assert isinstance(error.__cause__, FileNotFoundError)
+    assert error.__cause__.errno == errno.ENOENT
+    assert error.__cause__.filename == str(path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Requires POSIX permissions")
+def test_permission_denied_retains_cause(profile_file):
+    path = profile_file()
+    permissions = path.stat().st_mode
+    try:
+        path.chmod(0)
+        if os.access(path, os.R_OK):
+            pytest.skip("Requires enforced file permissions")
+        error = assert_error(
+            path, "FILE_READ", None, f"Cannot read profile file: {path}."
+        )
+        assert isinstance(error.__cause__, PermissionError)
+        assert error.__cause__.errno == errno.EACCES
+        assert error.__cause__.filename == str(path)
+    finally:
+        path.chmod(permissions)
 
 
 def assert_error(path, code, field, message):
@@ -302,6 +325,11 @@ def assert_error(path, code, field, message):
     assert (error.code, error.field, str(error)) == (code, field, message)
     assert error.http_status is None
     assert error.server_error_code is None
+    if code == "FILE_READ":
+        assert isinstance(error.__cause__, OSError)
+    else:
+        assert error.__cause__ is None
     assert "TEST_ONLY_TOKEN" not in "".join(
         traceback.format_exception(type(error), error, error.__traceback__)
     )
+    return error

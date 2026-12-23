@@ -101,10 +101,10 @@ def _expiration(value: str) -> ExpirationTime:
 def load_profile(path: str | PathLike[str]) -> Profile:
     try:
         raw = Path(path).read_bytes()
-    except OSError:
+    except OSError as error:
         raise OpenSharingError(
             "FILE_READ", f"Cannot read profile file: {path}."
-        ) from None
+        ) from error
     try:
         data = json.loads(
             raw.decode("utf-8"),
