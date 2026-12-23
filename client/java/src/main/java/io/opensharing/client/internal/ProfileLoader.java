@@ -37,7 +37,10 @@ public final class ProfileLoader {
     try {
       raw = Files.readAllBytes(path);
     } catch (IOException e) {
-      throw new OpenSharingException("FILE_READ", "Cannot read profile file: " + path + ".");
+      var failure =
+          new OpenSharingException("FILE_READ", "Cannot read profile file: " + path + ".");
+      failure.initCause(e);
+      throw failure;
     }
     JsonNode data;
     try {

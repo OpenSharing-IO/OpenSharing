@@ -1,14 +1,22 @@
 package io.opensharing.client.internal;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opensharing.client.OpenSharingException;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.math.BigDecimal;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -264,9 +272,29 @@ class ProfileLoaderTest {
   }
 
   @Test
-  void fileReadFailure() {
+  void missingFileRetainsCause() {
     Path path = directory.resolve("missing.share");
-    failure(path, "FILE_READ", null, "Cannot read profile file: " + path + ".");
+    OpenSharingException error =
+        failure(path, "FILE_READ", null, "Cannot read profile file: " + path + ".");
+    NoSuchFileException cause = assertInstanceOf(NoSuchFileException.class, error.getCause());
+    assertEquals(path.toString(), cause.getFile());
+  }
+
+  @Test
+  void permissionDeniedRetainsCause() throws Exception {
+    Path path = write(base());
+    assumeTrue(Files.getFileStore(path).supportsFileAttributeView("posix"));
+    var permissions = Files.getPosixFilePermissions(path);
+    try {
+      Files.setPosixFilePermissions(path, Set.of());
+      assumeFalse(Files.isReadable(path), "Requires enforced file permissions");
+      OpenSharingException error =
+          failure(path, "FILE_READ", null, "Cannot read profile file: " + path + ".");
+      AccessDeniedException cause = assertInstanceOf(AccessDeniedException.class, error.getCause());
+      assertEquals(path.toString(), cause.getFile());
+    } finally {
+      Files.setPosixFilePermissions(path, permissions);
+    }
   }
 
   @Test
@@ -288,7 +316,7 @@ class ProfileLoaderTest {
         "Profile file contains duplicate JSON keys.");
   }
 
-  private void failure(Path path, String code, String field, String message) {
+  private OpenSharingException failure(Path path, String code, String field, String message) {
     OpenSharingException error =
         assertThrows(OpenSharingException.class, () -> ProfileLoader.load(path));
     assertEquals(code, error.getCode());
@@ -296,7 +324,14 @@ class ProfileLoaderTest {
     assertEquals(message, error.getMessage());
     assertNull(error.getHttpStatus());
     assertNull(error.getServerErrorCode());
-    assertNull(error.getCause());
-    assertFalse(error.toString().contains("TEST_ONLY_TOKEN"));
+    if (code.equals("FILE_READ")) {
+      assertInstanceOf(IOException.class, error.getCause());
+    } else {
+      assertNull(error.getCause());
+    }
+    var diagnostic = new StringWriter();
+    error.printStackTrace(new PrintWriter(diagnostic));
+    assertFalse(diagnostic.toString().contains("TEST_ONLY_TOKEN"));
+    return error;
   }
 }
