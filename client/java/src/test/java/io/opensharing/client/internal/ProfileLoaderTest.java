@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opensharing.client.OpenSharingException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -40,7 +41,9 @@ class ProfileLoaderTest {
                     .put("futureField", true)));
     assertEquals("https://provider.example/Open//Sharing%2F", profile.endpoint());
     assertEquals(profile.endpoint() + "/iceberg", profile.icebergEndpoint());
-    assertEquals(Instant.parse("2026-12-31T12:00:00.123456Z"), profile.expirationTime());
+    assertEquals(
+        ExpirationTime.fromInstant(Instant.parse("2026-12-31T12:00:00.123456Z")),
+        profile.expirationTime());
     assertEquals("TEST_ONLY_TOKEN", profile.bearerToken());
     assertFalse(profile.toString().contains("TEST_ONLY_TOKEN"));
   }
@@ -87,7 +90,9 @@ class ProfileLoaderTest {
         "invalid",
         "2026-12-31T12:00:00",
         "2026-02-30T12:00:00Z",
-        "2026-12-31T12:00:00.1234567Z",
+        "2026-12-31T12:00:00+0200",
+        "2026-12-31T12:00Z",
+        "2026-12-31",
         "2026-12-31T12:00:00.Z",
         "2026-12-31t12:00:00z",
         "2026-12-31T24:00:00Z",
@@ -112,8 +117,27 @@ class ProfileLoaderTest {
       })
   void parsesExpirationWithoutCheckingClock(String value) throws Exception {
     assertEquals(
-        Instant.parse(value),
+        ExpirationTime.fromInstant(Instant.parse(value)),
         ProfileLoader.load(write(base().put("expirationTime", value))).expirationTime());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {7, 9, 12, 512})
+  void preservesUnlimitedFractionAndOffsetEquivalence(int precision) throws Exception {
+    String digits = "123456789".repeat((precision + 8) / 9).substring(0, precision);
+    ExpirationTime expected =
+        new ExpirationTime(
+            Instant.parse("2026-12-31T12:00:00Z").getEpochSecond(), new BigDecimal("0." + digits));
+    assertEquals(
+        expected,
+        ProfileLoader.load(
+                write(base().put("expirationTime", "2026-12-31T12:00:00." + digits + "Z")))
+            .expirationTime());
+    assertEquals(
+        expected,
+        ProfileLoader.load(
+                write(base().put("expirationTime", "2026-12-31T14:00:00." + digits + "+02:00")))
+            .expirationTime());
   }
 
   @Test
@@ -246,7 +270,7 @@ class ProfileLoaderTest {
         "https://provider.example/Open//Sharing%2F",
         ProfileLoader.load(fixtures.resolve("path-prefix.json")).endpoint());
     assertEquals(
-        Instant.parse("2026-12-31T12:00:00.123456Z"),
+        ExpirationTime.fromInstant(Instant.parse("2026-12-31T12:00:00.123456Z")),
         ProfileLoader.load(fixtures.resolve("expiration.json")).expirationTime());
     failure(
         fixtures.resolve("duplicate-key.json"),

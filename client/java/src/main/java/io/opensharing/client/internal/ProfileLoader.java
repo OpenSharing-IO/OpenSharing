@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.opensharing.client.OpenSharingException;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.ByteBuffer;
@@ -15,7 +16,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.DateTimeException;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.regex.Pattern;
@@ -27,8 +27,8 @@ public final class ProfileLoader {
           .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
   private static final Pattern TIMESTAMP =
       Pattern.compile(
-          "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
-              + "(?:\\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})");
+          "([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})"
+              + "(?:\\.([0-9]+))?(Z|[+-][0-9]{2}:[0-9]{2})");
 
   private ProfileLoader() {}
 
@@ -69,7 +69,7 @@ public final class ProfileLoader {
     String endpoint = url(field(data, "endpoint", true, true).textValue(), "endpoint");
     String token = field(data, "bearerToken", true, true).textValue();
     JsonNode expiration = field(data, "expirationTime", false, true);
-    Instant instant = expiration == null ? null : expiration(expiration.textValue());
+    ExpirationTime instant = expiration == null ? null : expiration(expiration.textValue());
     JsonNode iceberg = field(data, "icebergEndpoint", false, true);
     String icebergEndpoint = iceberg == null ? null : url(iceberg.textValue(), "icebergEndpoint");
     return new Profile(1, endpoint, token, instant, icebergEndpoint);
@@ -111,24 +111,23 @@ public final class ProfileLoader {
     }
   }
 
-  private static Instant expiration(String value) {
+  private static ExpirationTime expiration(String value) {
     try {
-      if (!TIMESTAMP.matcher(value).matches()) throw new DateTimeException("shape");
-      boolean utc = value.endsWith("Z");
-      LocalDateTime local = LocalDateTime.parse(value.substring(0, value.length() - (utc ? 1 : 6)));
+      var match = TIMESTAMP.matcher(value);
+      if (!match.matches()) throw new DateTimeException("shape");
+      LocalDateTime local = LocalDateTime.parse(match.group(1));
       if (local.getYear() < 1) throw new DateTimeException("year");
       int offset = 0;
-      if (!utc) {
-        String suffix = value.substring(value.length() - 6);
+      String suffix = match.group(3);
+      if (!suffix.equals("Z")) {
         int hours = Integer.parseInt(suffix.substring(1, 3));
         int minutes = Integer.parseInt(suffix.substring(4, 6));
         if (hours > 23 || minutes > 59) throw new DateTimeException("offset");
         offset = (hours * 60 + minutes) * 60 * (suffix.charAt(0) == '-' ? -1 : 1);
       }
-      Instant result = local.toInstant(ZoneOffset.UTC).minusSeconds(offset);
-      int year = result.atOffset(ZoneOffset.UTC).getYear();
-      if (year < 1 || year > 9999) throw new DateTimeException("year");
-      return result;
+      BigDecimal fraction =
+          match.group(2) == null ? BigDecimal.ZERO : new BigDecimal("0." + match.group(2));
+      return new ExpirationTime(local.toEpochSecond(ZoneOffset.UTC) - offset, fraction);
     } catch (DateTimeException e) {
       throw invalid("expirationTime", "Invalid expirationTime timestamp.");
     }
