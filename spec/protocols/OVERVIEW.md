@@ -54,9 +54,8 @@ offset must be valid under that profile; `T` and `Z` are literal uppercase
 characters. A fraction is optional. If present, it consists of a decimal point
 followed by one or more decimal digits, with no maximum number of digits.
 
-The timezone offset determines the UTC instant, and every fractional digit
-contributes to its exact value. Different representations of the same instant
-are equivalent.
+Clients must accept excess fractional digits and may truncate them to their
+supported timestamp precision for local expiration checks.
 
 | Example | Meaning |
 | --- | --- |
