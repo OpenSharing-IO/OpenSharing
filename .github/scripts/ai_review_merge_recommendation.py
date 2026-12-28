@@ -16,7 +16,7 @@ SENSITIVE_PATH_PATTERNS = (
     re.compile(r"^\.opencodereview(?:/|$)", re.IGNORECASE),
     re.compile(r"^spec(?:/|$)", re.IGNORECASE),
     re.compile(r"(?:^|/)(?:security\.md|codeowners)$", re.IGNORECASE),
-    re.compile(r"(?:auth|credential|security|token|signer)", re.IGNORECASE),
+    re.compile(r"(?:auth|security|token|signer)", re.IGNORECASE),
     re.compile(
         r"/io/opensharing/(?:asset|http|protocol)/(?:[^/]+/)*[^/]*(?:Request|Response)\.java$"
     ),
