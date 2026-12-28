@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "name": " vaccine_share ",
+      "id": "opaque-id",
+      "displayName": "Vaccines Δ",
+      "comment": "Shared clinical data",
+      "properties": {"team": "research", "region": "EU"},
+      "futureField": null
+    },
+    {"name": "public"},
+    {"name": "empty_properties", "properties": {}}
+  ],
+  "nextPageToken": "a+b /?&=",
+  "futureField": {"enabled": true}
+}
