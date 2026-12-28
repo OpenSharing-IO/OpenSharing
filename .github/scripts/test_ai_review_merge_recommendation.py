@@ -111,6 +111,7 @@ class ClassifyTest(unittest.TestCase):
             "deploy/docker-compose.yml",
             "server/core/src/main/java/io/opensharing/http/Pagination.java",
             "server/core/src/main/java/io/opensharing/asset/table/signer/SignedUrl.java",
+            "server/opensharing-server/src/main/java/io/opensharing/PolarisAccessToken.java",
         ):
             with self.subTest(path=path):
                 result = complete_result()
@@ -126,6 +127,14 @@ class ClassifyTest(unittest.TestCase):
                 item = {"item_id": "item-1", "path": path}
                 result["manifest"]["coverage"]["selected"] = [item]
                 result["manifest"]["coverage"]["completed"] = [item]
+                self.assertEqual("success", MODULE.classify(result, BASE, HEAD, [path])["state"])
+
+    def test_allows_credential_paths(self):
+        catalog = "server/opensharing-server-core/src/main/java/io/opensharing/catalog"
+        for path in (f"{catalog}/StorageCredentials.java", f"{catalog}/S3Credentials.java"):
+            with self.subTest(path=path):
+                result = complete_result()
+                result["manifest"]["coverage"]["selected"][0]["path"] = path
                 self.assertEqual("success", MODULE.classify(result, BASE, HEAD, [path])["state"])
 
     def test_allows_provider_api_request_and_response(self):
