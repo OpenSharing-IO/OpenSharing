@@ -1,0 +1,169 @@
+package io.opensharing.protocol;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.opensharing.client.OpenSharingClient;
+import io.opensharing.client.OpenSharingException;
+import io.opensharing.client.PageRequest;
+import io.opensharing.client.Share;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+
+@ExtendWith(ReferenceServerExtension.class)
+class ClientReferenceServerTest {
+  private static final String PROVIDER = "/api/1.0/opensharing/provider";
+  private static final String ALICE = "alice-token";
+  @TempDir Path directory;
+  private Path profilePath;
+  private ObjectNode profile;
+  private List<Share> shares;
+
+  @BeforeEach
+  void createSharedAssets(ReferenceServer server) throws Exception {
+    String prefix = "java-" + UUID.randomUUID();
+    List<Share> createdShares = new ArrayList<>();
+    for (String suffix : List.of("a", "b", "hidden")) {
+      String name = prefix + "-" + suffix;
+      String body =
+          """
+          {"name":"%s","displayName":"Display %s","comment":"Shared data",
+           "properties":{"team":"research","region":"EU"}}
+          """
+              .formatted(name, name);
+      var created = server.request("POST", PROVIDER + "/shares", ALICE, body, 201);
+      createdShares.add(
+          new Share(
+              name,
+              created.path("id").asText(),
+              "Display " + name,
+              "Shared data",
+              Map.of("team", "research", "region", "EU")));
+    }
+    shares = List.copyOf(createdShares.subList(0, 2));
+    String recipientName = prefix + "-recipient";
+    var recipient =
+        server.request(
+            "POST",
+            PROVIDER + "/recipients",
+            ALICE,
+            """
+            {"name":"%s","authenticationType":"TOKEN","tokenExpirationDays":30}
+            """
+                .formatted(recipientName),
+            201);
+    profile =
+        (ObjectNode)
+            server.request(
+                "GET", URI.create(recipient.path("activationUrl").asText()).getPath(), null, null, 200);
+    for (Share share : shares) {
+      server.request(
+          "PATCH",
+          PROVIDER + "/shares/" + share.name() + "/permissions",
+          ALICE,
+          """
+          {"changes":[{"recipientName":"%s","add":["SELECT"]}]}
+          """
+              .formatted(recipientName),
+          200);
+    }
+    profilePath = Files.writeString(directory.resolve("recipient.share"), profile.toString());
+  }
+
+  @Test
+  void discoversOnlyGrantedShares() {
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var page = client.listShares(PageRequest.builder().build());
+      assertEquals(
+          shares.stream().map(Share::name).toList(),
+          page.items().stream().map(Share::name).toList());
+      assertNull(page.nextPageToken());
+    }
+  }
+
+  @Test
+  void preservesShareMetadata() {
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      assertEquals(shares, client.listShares(PageRequest.builder().build()).items());
+    }
+  }
+
+  @Test
+  void paginatesWithoutRepeatingShares() {
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var first = client.listShares(PageRequest.builder().maxResults(1).build());
+      assertEquals(List.of(shares.get(0)), first.items());
+      assertNotNull(first.nextPageToken());
+      assertFalse(first.nextPageToken().isEmpty());
+      var second =
+          client.listShares(
+              PageRequest.builder().maxResults(1).pageToken(first.nextPageToken()).build());
+      assertEquals(List.of(shares.get(1)), second.items());
+      assertNull(second.nextPageToken());
+    }
+  }
+
+  @Test
+  void zeroPageSizeRetainsContinuation() {
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var empty = client.listShares(PageRequest.builder().maxResults(0).build());
+      assertTrue(empty.items().isEmpty());
+      assertNotNull(empty.nextPageToken());
+      assertFalse(empty.nextPageToken().isEmpty());
+      var resumed = client.listShares(PageRequest.builder().pageToken(empty.nextPageToken()).build());
+      assertEquals(shares, resumed.items());
+      assertNull(resumed.nextPageToken());
+    }
+  }
+
+  @Test
+  void invalidPageTokenRetainsHttp400() {
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var error =
+          assertThrows(
+              OpenSharingException.class,
+              () -> client.listShares(PageRequest.builder().pageToken("not-a-token").build()));
+      assertServerError(error, 400, "INVALID_PARAMETER_VALUE");
+    }
+  }
+
+  @Test
+  void invalidBearerTokenRetainsHttp401() throws Exception {
+    profile.put("bearerToken", "INVALID_TEST_TOKEN");
+    Files.writeString(profilePath, profile.toString());
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var error =
+          assertThrows(
+              OpenSharingException.class, () -> client.listShares(PageRequest.builder().build()));
+      assertServerError(error, 401, "UNAUTHENTICATED");
+      assertFalse(error.toString().contains("INVALID_TEST_TOKEN"));
+    }
+  }
+
+  @Test
+  void retainsConfiguredEndpointPathPrefix() {
+    assertEquals(
+        ReferenceServer.PROTOCOL_PATH, URI.create(profile.path("endpoint").asText()).getPath());
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      assertEquals(shares, client.listShares(PageRequest.builder().build()).items());
+    }
+  }
+
+  private static void assertServerError(OpenSharingException error, int status, String serverCode) {
+    assertEquals("SERVER_ERROR", error.getCode());
+    assertNull(error.getField());
+    assertEquals(status, error.getHttpStatus());
+    assertEquals(serverCode, error.getServerErrorCode());
+    assertFalse(error.getMessage().isBlank());
+    assertNull(error.getCause());
+  }
+}

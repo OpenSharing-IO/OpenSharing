@@ -1,0 +1,6 @@
+{
+  "shareCredentialsVersion": 1,
+  "endpoint": "https://provider.example/Open//Sharing%2F///",
+  "bearerToken": "TEST_ONLY_TOKEN",
+  "icebergEndpoint": "https://provider.example/Open//Sharing%2F/iceberg///"
+}

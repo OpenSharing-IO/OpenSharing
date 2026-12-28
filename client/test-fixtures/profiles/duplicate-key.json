@@ -1,0 +1,6 @@
+{
+  "shareCredentialsVersion": 1,
+  "endpoint": "https://provider.example/open-sharing",
+  "bearerToken": "TEST_ONLY_TOKEN",
+  "futureField": {"name": "one", "na\u006de": "two"}
+}
