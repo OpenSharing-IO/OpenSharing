@@ -86,8 +86,10 @@ public record PolarisConfig(
     } catch (URISyntaxException e) {
       uri = null;
     }
-    if ((uri != null && uri.getRawUserInfo() != null) || (uri == null && value.contains("@"))) {
-      // Not echoed: the value may hold credentials.
+    // Read from the raw authority: one that isn't a valid host, say with an underscore, parses
+    // without user info.
+    String authority = uri == null ? null : uri.getRawAuthority();
+    if ((authority != null && authority.contains("@")) || (uri == null && value.contains("@"))) {
       throw new IllegalArgumentException(
           Property.POLARIS_URI.key() + " must be a URL without credentials");
     }
@@ -99,13 +101,12 @@ public record PolarisConfig(
         || uri.getHost() == null
         || uri.getRawQuery() != null
         || uri.getRawFragment() != null) {
+      // Not echoed: a query, or a part that isn't a URL, can hold a secret.
       throw new IllegalArgumentException(
-          "invalid value '"
-              + value
-              + "' for "
+          "invalid value for "
               + Property.POLARIS_URI.key()
-              + "; expected an https URL, or an http one for a loopback address such as"
-              + " http://127.0.0.1:8181");
+              + "; expected an https URL without a query, or an http one for a loopback address"
+              + " such as http://127.0.0.1:8181");
     }
     return uri;
   }

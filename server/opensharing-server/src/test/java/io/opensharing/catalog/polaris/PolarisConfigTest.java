@@ -4,9 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.opensharing.auth.Privilege;
 import io.opensharing.catalog.polaris.FakePolaris.Reply;
+import io.opensharing.catalog.polaris.FakePolaris.Request;
 import io.opensharing.config.ServerProperties;
 import io.opensharing.exception.CatalogException;
 import java.net.URI;
@@ -19,6 +21,7 @@ class PolarisConfigTest {
 
   private static final String TOKEN_CHECK =
       PolarisClient.MANAGEMENT_API + "/principal-roles/service_admin";
+  private static final String SERVICE_ADMIN = "PRINCIPAL_ROLE:service_admin";
 
   @Test
   void readsTheSettings() {
@@ -27,6 +30,8 @@ class PolarisConfigTest {
             properties(
                 "catalog.polaris.realm", "acme",
                 "catalog.polaris.roles.create-share", "share_creator",
+                "catalog.polaris.roles.create-recipient", "recipient_creator",
+                "catalog.polaris.roles.use-share", "share_reader",
                 "catalog.polaris.roles.use-recipient", "recipient_reader",
                 "catalog.polaris.roles.admin", "sharing_admin"));
 
@@ -38,6 +43,8 @@ class PolarisConfigTest {
     assertEquals(
         Map.of(
             Privilege.CREATE_SHARE, "share_creator",
+            Privilege.CREATE_RECIPIENT, "recipient_creator",
+            Privilege.USE_SHARE, "share_reader",
             Privilege.USE_RECIPIENT, "recipient_reader"),
         config.roles());
     assertEquals("sharing_admin", config.adminRole());
@@ -113,13 +120,29 @@ class PolarisConfigTest {
   @Test
   void refusesAnAddressWithCredentialsWithoutRepeatingThem() {
     for (String uri :
-        List.of("https://user:pass@polaris.example.com", "https://user:pass@polaris example")) {
+        List.of(
+            "https://user:pass@polaris.example.com",
+            "https://user:pass@polaris example",
+            // An authority that isn't a valid host parses without user info.
+            "https://user:pass@polaris_host:8181")) {
       IllegalArgumentException invalid =
           assertThrows(
               IllegalArgumentException.class,
               () -> PolarisConfig.from(properties("catalog.polaris.uri", uri)));
       assertEquals("catalog.polaris.uri must be a URL without credentials", invalid.getMessage());
     }
+  }
+
+  @Test
+  void neverRepeatsAnInvalidAddress() {
+    // A query can carry a secret, and the address isn't checked for one.
+    IllegalArgumentException invalid =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                PolarisConfig.from(
+                    properties("catalog.polaris.uri", "https://polaris.example.com?token=abc")));
+    assertFalse(invalid.getMessage().contains("abc"), invalid.getMessage());
   }
 
   @Test
@@ -142,20 +165,82 @@ class PolarisConfigTest {
   }
 
   @Test
-  void startsAConnectorOncePolarisAcceptsTheServersToken() {
+  void startsAConnectorOncePolarisShowsItCanServeAsOne() {
     try (FakePolaris polaris = new FakePolaris()) {
-      polaris.on("POST", PolarisClient.TOKEN_PATH, Reply.ok(PolarisResponses.token("t1", 3600)));
-      polaris.on("GET", TOKEN_CHECK, Reply.error(403, "ForbiddenException"));
+      servePolaris(
+          polaris,
+          Reply.error(403, "ForbiddenException"),
+          Reply.error(401, "NotAuthorizedException"));
 
-      PolarisCatalogConnector connector =
-          PolarisCatalogConnector.create(
-              PolarisConfig.from(properties("catalog.polaris.uri", polaris.uri().toString())));
+      PolarisCatalogConnector connector = PolarisCatalogConnector.create(config(polaris));
 
       assertEquals("polaris", connector.name());
       assertEquals(
           "client-id",
           polaris.requests("POST", PolarisClient.TOKEN_PATH).get(0).form().get("client_id"));
-      assertEquals("t1", polaris.requests("GET", TOKEN_CHECK).get(0).bearerToken());
+      assertEquals(
+          List.of("server-token", "service-admin-token"),
+          polaris.requests("GET", TOKEN_CHECK).stream().map(Request::bearerToken).toList());
+    }
+  }
+
+  @Test
+  void startsWhenPolarisWontIssueATokenOfARoleItsPrincipalDoesNotHold() {
+    try (FakePolaris polaris = new FakePolaris()) {
+      polaris.on(
+          "POST",
+          PolarisClient.TOKEN_PATH,
+          request ->
+              SERVICE_ADMIN.equals(request.form().get("scope"))
+                  ? Reply.oauthError(400, "invalid_scope")
+                  : Reply.ok(PolarisResponses.token("server-token", 3600)));
+      polaris.on("GET", TOKEN_CHECK, Reply.error(403, "ForbiddenException"));
+
+      assertEquals("polaris", PolarisCatalogConnector.create(config(polaris)).name());
+    }
+  }
+
+  @Test
+  void refusesToStartWithARoleThatCanManagePolaris() {
+    try (FakePolaris polaris = new FakePolaris()) {
+      servePolaris(polaris, Reply.ok("{\"principalRole\": {}}"), Reply.ok("{}"));
+
+      CatalogException refused =
+          assertThrows(
+              CatalogException.class, () -> PolarisCatalogConnector.create(config(polaris)));
+      assertEquals(
+          "the principal role in catalog.polaris.scope can manage Polaris; the OpenSharing"
+              + " server's role must only read the tables it shares",
+          refused.getMessage());
+    }
+  }
+
+  @Test
+  void refusesToStartWhenPolarisAcceptsTheServersTokenScopedToTheServiceAdminRole() {
+    try (FakePolaris polaris = new FakePolaris()) {
+      servePolaris(
+          polaris, Reply.error(403, "ForbiddenException"), Reply.error(403, "ForbiddenException"));
+
+      CatalogException refused =
+          assertThrows(
+              CatalogException.class, () -> PolarisCatalogConnector.create(config(polaris)));
+      assertTrue(
+          refused.getMessage().startsWith("Polaris accepted the OpenSharing server's token scoped"),
+          refused.getMessage());
+    }
+  }
+
+  @Test
+  void failsToStartWhenPolarisCannotCheckTheServersToken() {
+    try (FakePolaris polaris = new FakePolaris()) {
+      servePolaris(polaris, Reply.error(503, "ServiceUnavailableException"), Reply.ok("{}"));
+
+      CatalogException failed =
+          assertThrows(
+              CatalogException.class, () -> PolarisCatalogConnector.create(config(polaris)));
+      assertEquals(
+          "Polaris answered GET " + TOKEN_CHECK + " with 503 ServiceUnavailableException",
+          failed.getMessage());
     }
   }
 
@@ -191,6 +276,32 @@ class PolarisConfigTest {
     }
   }
 
+  /**
+   * Answers the server's token requests by their scope, and the token check with {@code
+   * serverCheck} for the server's token and {@code serviceAdminCheck} for its service admin one.
+   */
+  private static void servePolaris(
+      FakePolaris polaris, Reply serverCheck, Reply serviceAdminCheck) {
+    polaris.on(
+        "POST",
+        PolarisClient.TOKEN_PATH,
+        request ->
+            Reply.ok(
+                PolarisResponses.token(
+                    SERVICE_ADMIN.equals(request.form().get("scope"))
+                        ? "service-admin-token"
+                        : "server-token",
+                    3600)));
+    polaris.on(
+        "GET",
+        TOKEN_CHECK,
+        request -> "server-token".equals(request.bearerToken()) ? serverCheck : serviceAdminCheck);
+  }
+
+  private static PolarisConfig config(FakePolaris polaris) {
+    return PolarisConfig.from(properties("catalog.polaris.uri", polaris.uri().toString()));
+  }
+
   /** The required settings, with {@code overrides} on top. */
   private static ServerProperties properties(String... overrides) {
     Properties props = new Properties();
@@ -202,6 +313,7 @@ class PolarisConfigTest {
     for (int i = 0; i < overrides.length; i += 2) {
       props.setProperty(overrides[i], overrides[i + 1]);
     }
-    return new ServerProperties(props);
+    // No environment, so a catalog.polaris setting exported where the test runs can't leak in.
+    return new ServerProperties(props, Map.of());
   }
 }

@@ -55,6 +55,20 @@ class PolarisTableNameTest {
   }
 
   @Test
+  void namesNoTableWithAPartOfDotsAlone() {
+    for (String name : List.of("sales.`..`.campaigns", "`..`.marketing.campaigns", "sales.`.`.t")) {
+      assertTrue(PolarisTableName.parse(name).isEmpty(), name);
+    }
+  }
+
+  @Test
+  void namesNoTableWithAControlCharacterInAPart() {
+    for (String name : List.of("sales.eu\u001fmarketing.campaigns", "sales.`eu\nmarketing`.t")) {
+      assertTrue(PolarisTableName.parse(name).isEmpty(), name);
+    }
+  }
+
+  @Test
   void joinsTheNamespacesLevelsWithTheUnitSeparator() {
     assertEquals(
         "/sales/namespaces/eu%1Fmarketing/tables/campaigns",

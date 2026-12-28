@@ -113,7 +113,7 @@ final class PolarisStorageCredentials {
           prefix,
           CloudProvider.AZURE,
           Map.of(StorageCredentials.SAS_TOKEN, require(properties, sasToken.get(), prefix)),
-          expiration(properties, sasExpirationKey(prefix, properties), prefix));
+          expiration(properties, sasExpirationKey(sasToken.get(), prefix, properties), prefix));
     }
     throw new CatalogException(
         "Polaris returned credentials for '"
@@ -156,35 +156,52 @@ final class PolarisStorageCredentials {
 
   /**
    * The property holding an ADLS credential's SAS token. Polaris keys it by the storage account's
-   * host, by its name, and bare, for different clients; the host's key is preferred.
+   * host, by its name, and bare, for different clients; the host's key is preferred, then the
+   * name's. Another account's token is never taken: a token keyed otherwise is used only when it
+   * is the only one.
    */
   private static Optional<String> sasTokenKey(String prefix, Map<String, String> properties) {
-    String byHost = ADLS_SAS_TOKEN + "." + accountHost(prefix);
+    String host = accountHost(prefix);
+    String byHost = ADLS_SAS_TOKEN + "." + host;
     if (properties.containsKey(byHost)) {
       return Optional.of(byHost);
     }
-    Optional<String> byAccount =
-        properties.keySet().stream()
-            .filter(key -> key.startsWith(ADLS_SAS_TOKEN + "."))
-            .sorted()
-            .findFirst();
-    if (byAccount.isPresent()) {
-      return byAccount;
+    int dot = host.indexOf('.');
+    String byName = ADLS_SAS_TOKEN + "." + (dot < 0 ? host : host.substring(0, dot));
+    if (properties.containsKey(byName)) {
+      return Optional.of(byName);
+    }
+    List<String> keyed = keysUnder(ADLS_SAS_TOKEN + ".", properties);
+    if (keyed.size() > 1) {
+      throw new CatalogException(
+          "Polaris returned SAS tokens for several storage accounts, none for '" + prefix + "'");
+    }
+    if (keyed.size() == 1) {
+      return Optional.of(keyed.get(0));
     }
     return properties.containsKey(ADLS_SAS_TOKEN) ? Optional.of(ADLS_SAS_TOKEN) : Optional.empty();
   }
 
-  /** The property holding an ADLS credential's expiration, which Polaris keys by the host. */
-  private static String sasExpirationKey(String prefix, Map<String, String> properties) {
+  /**
+   * The property holding the expiry of the SAS token in {@code tokenKey}: the one keyed the same
+   * way, else the account host's, else the only expiry there is.
+   */
+  private static String sasExpirationKey(
+      String tokenKey, String prefix, Map<String, String> properties) {
+    String paired = ADLS_SAS_TOKEN_EXPIRES_AT_MS + tokenKey.substring(ADLS_SAS_TOKEN.length());
+    if (properties.containsKey(paired)) {
+      return paired;
+    }
     String byHost = ADLS_SAS_TOKEN_EXPIRES_AT_MS + "." + accountHost(prefix);
     if (properties.containsKey(byHost)) {
       return byHost;
     }
-    return properties.keySet().stream()
-        .filter(key -> key.startsWith(ADLS_SAS_TOKEN_EXPIRES_AT_MS + "."))
-        .sorted()
-        .findFirst()
-        .orElse(byHost);
+    List<String> keyed = keysUnder(ADLS_SAS_TOKEN_EXPIRES_AT_MS + ".", properties);
+    return keyed.size() == 1 ? keyed.get(0) : paired;
+  }
+
+  private static List<String> keysUnder(String prefix, Map<String, String> properties) {
+    return properties.keySet().stream().filter(key -> key.startsWith(prefix)).toList();
   }
 
   /** The storage account host of an {@code abfss://container@host/path} prefix. */

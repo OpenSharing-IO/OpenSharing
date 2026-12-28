@@ -71,6 +71,23 @@ class FakePolarisTest {
   }
 
   @Test
+  void answersARequestWhoseAnswerFailsWithAStatusPolarisNeverSends() throws Exception {
+    polaris.on(
+        "GET",
+        "/broken",
+        request -> {
+          throw new IllegalStateException("a \"quoted\" failure");
+        });
+
+    HttpResponse<String> response = send(HttpRequest.newBuilder(polaris.uri().resolve("/broken")));
+
+    assertEquals(418, response.statusCode());
+    assertEquals(
+        "the fake's answer for /broken failed: java.lang.IllegalStateException: a 'quoted' failure",
+        new ObjectMapper().readTree(response.body()).path("error").asText());
+  }
+
+  @Test
   void writesErrorsInPolarisFormats() throws Exception {
     ObjectMapper json = new ObjectMapper();
     assertEquals(

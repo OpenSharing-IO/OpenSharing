@@ -73,7 +73,11 @@ public class ServerProperties {
     this(values, System.getenv());
   }
 
-  ServerProperties(Properties values, Map<String, String> env) {
+  /**
+   * Settings read from {@code values} and {@code env} instead of {@code server.properties} and
+   * the process's environment, so a test isn't affected by the machine it runs on.
+   */
+  public ServerProperties(Properties values, Map<String, String> env) {
     properties.putAll(values);
     dropBlankValues();
     this.env = env;

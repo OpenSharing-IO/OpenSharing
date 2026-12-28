@@ -125,13 +125,27 @@ final class FakePolaris implements AutoCloseable {
             received.contentUtf8());
     requests.add(request);
     Function<Request, Reply> handler = routes.get(request.method() + " " + request.path());
-    // An unexpected status, so a request no test set up fails loudly rather than looking like an
-    // answer Polaris could give.
-    Reply reply =
-        handler == null
-            ? new Reply(418, "{\"error\": \"no fake answer for " + request.path() + "\"}")
-            : handler.apply(request);
+    // An unexpected status, so a request no test set up, or whose answer failed, fails loudly
+    // rather than looking like an answer Polaris could give.
+    Reply reply;
+    if (handler == null) {
+      reply = unexpected("no fake answer for " + request.path());
+    } else {
+      try {
+        reply = handler.apply(request);
+      } catch (RuntimeException | AssertionError failed) {
+        reply = unexpected("the fake's answer for " + request.path() + " failed: " + failed);
+      }
+      if (reply == null || reply.json() == null) {
+        reply = unexpected("the fake's answer for " + request.path() + " has no body");
+      }
+    }
     return HttpResponse.of(HttpStatus.valueOf(reply.status()), MediaType.JSON_UTF_8, reply.json());
+  }
+
+  private static Reply unexpected(String message) {
+    String text = message.replace("\\", "\\\\").replace("\"", "'").replaceAll("\\p{Cntrl}", " ");
+    return new Reply(418, "{\"error\": \"" + text + "\"}");
   }
 
   @Override

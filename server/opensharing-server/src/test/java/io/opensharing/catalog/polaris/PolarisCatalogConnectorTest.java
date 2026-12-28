@@ -191,6 +191,41 @@ class PolarisCatalogConnectorTest {
   }
 
   @Test
+  void refusesATableThatPolarisReturnsWithoutAMetadataLocation() {
+    polaris.on(
+        "GET",
+        TABLE_PATH,
+        Reply.ok("{\"metadata\": " + PolarisResponses.metadata() + ", \"config\": {}}"));
+
+    CatalogException failed =
+        assertThrows(
+            CatalogException.class,
+            () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, FOR_RECIPIENT));
+    assertEquals(
+        "Polaris returned table '" + TABLE + "' without a metadata-location", failed.getMessage());
+  }
+
+  @Test
+  void reportsAProvidersLoadWithoutATableUuidAsSuch() {
+    polaris.on(
+        "GET",
+        TABLE_PATH,
+        request ->
+            Reply.ok(
+                PolarisResponses.loadTable(
+                    "provider-token".equals(request.bearerToken())
+                        ? PolarisResponses.metadata().replace("\"table-uuid\"", "\"no-uuid\"")
+                        : PolarisResponses.metadata())));
+
+    CatalogException failed =
+        assertThrows(
+            CatalogException.class,
+            () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, PROVIDER));
+    assertEquals(
+        "Polaris returned table '" + TABLE + "' without a table-uuid", failed.getMessage());
+  }
+
+  @Test
   void reportsATableMissingFromPolarisAsNotFound() {
     polaris.on("GET", TABLE_PATH, Reply.error(404, "NoSuchTableException"));
 

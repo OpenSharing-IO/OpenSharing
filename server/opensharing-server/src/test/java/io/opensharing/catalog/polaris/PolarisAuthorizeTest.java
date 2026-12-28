@@ -99,6 +99,8 @@ class PolarisAuthorizeTest {
     assertThrows(
         CatalogAuthenticationException.class,
         () -> connector(Map.of()).authorize(as(external), null));
+    // Its claims show it isn't Polaris's, so Polaris isn't asked about it.
+    assertEquals(List.of(), polaris.requests());
   }
 
   @Test
@@ -151,14 +153,21 @@ class PolarisAuthorizeTest {
 
   @Test
   void refusesAPrivilegeWhenPolarisWontScopeTheToken() {
-    serveAlice(Set.of("share_reader"));
-    polaris.on("POST", PolarisClient.TOKEN_PATH, Reply.oauthError(400, "invalid_scope"));
+    for (Reply refusal :
+        List.of(
+            Reply.oauthError(400, "invalid_scope"),
+            Reply.oauthError(401, "unauthorized_client"),
+            Reply.error(403, "ForbiddenException"))) {
+      serveAlice(Set.of("share_reader"));
+      polaris.on("POST", PolarisClient.TOKEN_PATH, refusal);
 
-    assertThrows(
-        CatalogAuthorizationException.class,
-        () ->
-            connector(Map.of(Privilege.USE_SHARE, "share_reader"))
-                .authorize(as(ALICE), Privilege.USE_SHARE));
+      assertThrows(
+          CatalogAuthorizationException.class,
+          () ->
+              connector(Map.of(Privilege.USE_SHARE, "share_reader"))
+                  .authorize(as(ALICE), Privilege.USE_SHARE),
+          refusal.toString());
+    }
   }
 
   @Test

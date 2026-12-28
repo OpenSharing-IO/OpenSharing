@@ -32,6 +32,10 @@ record PolarisTableName(String catalog, List<String> namespace, String table) {
   /**
    * The table {@code fullName} names, or empty unless it has three or more non-empty parts. A part
    * in backticks may hold dots; a backtick anywhere else names no table.
+   *
+   * <p>A part of dots alone, such as {@code `..`}, names no table: in a path it would be a dot
+   * segment, which can move the request to another resource. Neither does a part with a control
+   * character: the unit separator would split one namespace level into two.
    */
   static Optional<PolarisTableName> parse(String fullName) {
     List<String> parts = new ArrayList<>();
@@ -54,7 +58,7 @@ record PolarisTableName(String catalog, List<String> namespace, String table) {
           return Optional.empty();
         }
       }
-      if (part.isEmpty()) {
+      if (part.isEmpty() || part.chars().allMatch(c -> c == '.') || hasControlCharacter(part)) {
         return Optional.empty();
       }
       parts.add(part);
@@ -69,6 +73,10 @@ record PolarisTableName(String catalog, List<String> namespace, String table) {
     return Optional.of(
         new PolarisTableName(
             parts.get(0), parts.subList(1, parts.size() - 1), parts.get(parts.size() - 1)));
+  }
+
+  private static boolean hasControlCharacter(String part) {
+    return part.chars().anyMatch(Character::isISOControl);
   }
 
   /**

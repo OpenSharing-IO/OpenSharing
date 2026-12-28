@@ -219,11 +219,21 @@ java -jar server/opensharing-server/target/opensharing-server-*-exec.jar
 ```
 
 The server fetches its token from Polaris as it starts, and tries it, so Polaris must be reachable
-then. It fails to start if Polaris refuses its credentials, or rejects the token because the
-principal doesn't hold the role `catalog.polaris.scope` names: Polaris issues a token for any
-role, and rejects one the principal doesn't hold only when it's used. By default the server keeps
-shares and recipients in an in-memory H2 database, which is lost when it stops; see
-`hibernate.properties` to keep them in PostgreSQL or MySQL.
+then. It fails to start if:
+
+- Polaris refuses its credentials;
+- Polaris rejects the token because the principal doesn't hold the role `catalog.polaris.scope`
+  names: Polaris issues a token for any role, and rejects one the principal doesn't hold only
+  when it's used;
+- that role can manage Polaris, as `service_admin` can: Polaris would vend it credentials that
+  can write;
+- Polaris accepts the server's token scoped to `PRINCIPAL_ROLE:service_admin`. Either the
+  server's principal is a service admin, which it mustn't be, or Polaris accepts a token of a role
+  its principal doesn't hold, and the connector couldn't check providers' roles: every provider
+  would hold every role.
+
+By default the server keeps shares and recipients in an in-memory H2 database, which is lost when
+it stops; see `hibernate.properties` to keep them in PostgreSQL or MySQL.
 
 ### 6. Share a table
 
@@ -317,6 +327,8 @@ as `CATALOG_POLARIS_CLIENT_SECRET` for `catalog.polaris.client-secret`.
 |---|---|
 | The server doesn't start: `Polaris answered POST /api/catalog/v1/oauth/tokens with 401` | `catalog.polaris.client-id` and `client-secret` |
 | The server doesn't start: `Polaris rejected the OpenSharing server's token` | That the server's principal holds the principal role `catalog.polaris.scope` names |
+| The server doesn't start: `the principal role in catalog.polaris.scope can manage Polaris` | Give the server's principal a role that only reads the tables it shares, as in step 3, not `service_admin` |
+| The server doesn't start: `Polaris accepted the OpenSharing server's token scoped to PRINCIPAL_ROLE:service_admin` | That the server's principal doesn't hold `service_admin`. If it doesn't, this Polaris accepts tokens of roles a principal doesn't hold, and the connector can't check providers' roles with it |
 | The server doesn't start: `failed to call Polaris` | That `catalog.polaris.uri` is right and Polaris is reachable from the server |
 | A provider request is 401 | The provider's token expired, or isn't one Polaris issued |
 | 403: `user '<name>' does not hold CREATE_SHARE` | The provider holds the role in `catalog.polaris.roles.create-share`, and their token was issued with `PRINCIPAL_ROLE:ALL` or that role |

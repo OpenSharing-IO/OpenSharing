@@ -100,6 +100,41 @@ class PolarisStorageCredentialsTest {
   }
 
   @Test
+  void mapsAnAdlsSasTokenByTheStorageAccountsNameWithTheExpiryKeyedTheSameWay() {
+    String prefix = "abfss://container@account.dfs.core.windows.net/sales/campaigns";
+
+    StorageCredentials minted =
+        PolarisStorageCredentials.from(
+            new Vended(
+                prefix,
+                Map.of(
+                    "adls.sas-token.account", "sas-by-name",
+                    "adls.sas-token-expires-at-ms.account", EXPIRES,
+                    "adls.sas-token-expires-at-ms.another", "1")),
+            Map.of());
+
+    assertEquals(Map.of(StorageCredentials.SAS_TOKEN, "sas-by-name"), minted.credentials());
+    assertEquals(EXPIRATION, minted.expiration());
+  }
+
+  @Test
+  void refusesToGuessWhichOfSeveralAccountsSasTokensIsTheLocations() {
+    String prefix = "abfss://container@account.dfs.core.windows.net/sales/campaigns";
+    Vended entry =
+        new Vended(
+            prefix,
+            Map.of(
+                "adls.sas-token.another.dfs.core.windows.net", "sas-of-another",
+                "adls.sas-token.third.dfs.core.windows.net", "sas-of-third"));
+
+    CatalogException refused =
+        assertThrows(CatalogException.class, () -> PolarisStorageCredentials.from(entry, Map.of()));
+    assertEquals(
+        "Polaris returned SAS tokens for several storage accounts, none for '" + prefix + "'",
+        refused.getMessage());
+  }
+
+  @Test
   void mapsAGcsOAuthToken() {
     StorageCredentials minted =
         PolarisStorageCredentials.from(
@@ -156,16 +191,27 @@ class PolarisStorageCredentialsTest {
   }
 
   @Test
-  void mapsEveryEntryOfStorageCredentials() {
+  void mapsEveryEntryOfStorageCredentialsWithTheClientSettingsOfTheConfig() {
+    // The config's own copy of a credential must not reach the entries, which keep their own.
+    Map<String, String> config =
+        Map.of(
+            "client.region", "us-west-2",
+            "s3.access-key-id", "config-key-id",
+            "s3.secret-access-key", "config-secret");
     List<StorageCredentials> minted =
         PolarisStorageCredentials.from(
             List.of(new Vended(TABLE, s3Secrets()), new Vended("s3://other/data", s3Secrets())),
-            Map.of(),
+            config,
             TABLE);
 
     assertEquals(
         List.of(TABLE, "s3://other/data"),
         minted.stream().map(StorageCredentials::prefix).toList());
+    for (StorageCredentials credentials : minted) {
+      assertEquals("key-id", credentials.credentials().get(StorageCredentials.ACCESS_KEY_ID));
+      assertEquals("secret", credentials.credentials().get(StorageCredentials.SECRET_ACCESS_KEY));
+      assertEquals("us-west-2", credentials.credentials().get(StorageCredentials.REGION));
+    }
   }
 
   @Test

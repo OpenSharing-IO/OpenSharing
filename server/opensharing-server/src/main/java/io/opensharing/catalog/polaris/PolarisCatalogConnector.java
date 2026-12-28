@@ -74,6 +74,9 @@ public final class PolarisCatalogConnector implements CatalogConnector {
   private static final String TOKEN_CHECK =
       PolarisClient.MANAGEMENT_API + "/principal-roles/service_admin";
 
+  /** The scope of a token of Polaris's service admin role, which only its members may use. */
+  private static final String SERVICE_ADMIN_SCOPE = "PRINCIPAL_ROLE:service_admin";
+
   /** How Polaris's authorizer names its refusal of a principal it authenticated. */
   private static final String FORBIDDEN = "ForbiddenException";
 
@@ -109,10 +112,19 @@ public final class PolarisCatalogConnector implements CatalogConnector {
   }
 
   /**
-   * A connector to the Polaris {@code config} names, which has already tried the server's token.
-   * Polaris issues a token for a scope whose role the principal doesn't hold, and rejects it only
-   * when it's used, so a server whose token Polaris won't accept fails to start rather than on its
-   * first request.
+   * A connector to the Polaris {@code config} names, once Polaris has shown it can be used as one,
+   * so a server it can't serve fails to start rather than on its first request:
+   *
+   * <ul>
+   *   <li>Polaris accepts the server's token. It issues a token for a scope whose role the
+   *       principal doesn't hold, and rejects it only when it's used.
+   *   <li>The server's role can't manage Polaris, which reading the service admin role shows.
+   *       Polaris vends credentials that can write to a token that may, and those reach recipients.
+   *   <li>Polaris rejects a token of the server's principal scoped to the service admin role, which
+   *       the principal mustn't hold. Checking a provider's roles relies on that: a Polaris that
+   *       narrowed such a token to the roles held would accept it for anyone, and every provider
+   *       would hold every role.
+   * </ul>
    */
   public static PolarisCatalogConnector create(PolarisConfig config) {
     PolarisClient polaris = new PolarisClient(config.uri(), config.realm());
@@ -122,10 +134,37 @@ public final class PolarisCatalogConnector implements CatalogConnector {
             polaris, config.clientId(), config.clientSecret(), config.scope(), clock);
     PolarisCatalogConnector connector =
         new PolarisCatalogConnector(polaris, token, config.roles(), config.adminRole(), clock);
-    if (!connector.accepts(token.get())) {
+    PolarisClient.Answer check = polaris.get(TOKEN_CHECK, token.get());
+    if (check.status() == 200) {
+      throw new CatalogException(
+          "the principal role in catalog.polaris.scope can manage Polaris; the OpenSharing"
+              + " server's role must only read the tables it shares");
+    }
+    if (!accepts(check)) {
       throw new CatalogException(
           "Polaris rejected the OpenSharing server's token: its principal must hold the principal"
               + " role in catalog.polaris.scope");
+    }
+    String serviceAdmin;
+    try {
+      serviceAdmin =
+          polaris
+              .clientCredentials(config.clientId(), config.clientSecret(), SERVICE_ADMIN_SCOPE)
+              .value();
+    } catch (PolarisException refused) {
+      if (refused.status() != 400 && refused.status() != 401 && refused.status() != 403) {
+        throw refused;
+      }
+      // Polaris won't even issue a token for a role its principal doesn't hold.
+      return connector;
+    }
+    if (connector.accepts(serviceAdmin)) {
+      throw new CatalogException(
+          "Polaris accepted the OpenSharing server's token scoped to "
+              + SERVICE_ADMIN_SCOPE
+              + ": either the server's principal is a service admin, which it mustn't be, or"
+              + " Polaris accepts a token of a role its principal doesn't hold, which the polaris"
+              + " catalog can't check providers' roles with");
     }
     return connector;
   }
@@ -155,7 +194,9 @@ public final class PolarisCatalogConnector implements CatalogConnector {
     String providersTable =
         callerToken == null
             ? null
-            : asCaller(asset, auth, () -> polaris.loadTable(table, callerToken, true, true)).uuid();
+            : requireUuid(
+                asset,
+                asCaller(asset, auth, () -> polaris.loadTable(table, callerToken, true, true)));
     LoadedTable loaded =
         asServer(
             asset,
@@ -169,6 +210,7 @@ public final class PolarisCatalogConnector implements CatalogConnector {
           "Polaris table '" + asset.fullName() + "' was replaced while it was being added");
     }
     String location = requireLocation(asset, loaded);
+    String metadataLocation = requireMetadataLocation(asset, loaded);
     List<StorageCredentials> readCredentials =
         options.readCredentials()
             ? PolarisStorageCredentials.from(loaded.storageCredentials(), loaded.config(), location)
@@ -179,7 +221,7 @@ public final class PolarisCatalogConnector implements CatalogConnector {
         .additionalProperties(
             new TableProperties(
                 DataSourceFormat.ICEBERG,
-                loaded.metadataLocation(),
+                metadataLocation,
                 loaded.metadataJson(),
                 readCredentials,
                 Map.of()))
@@ -255,16 +297,17 @@ public final class PolarisCatalogConnector implements CatalogConnector {
         return remembered;
       }
     }
-    if (!accepts(token)) {
-      throw new CatalogAuthenticationException("invalid bearer token");
-    }
-    // Polaris accepted the token just now, so its claims can be read without checking it again.
+    // Read before Polaris is asked, so a token it didn't issue costs no call; trusted only once
+    // Polaris accepts the token.
     PolarisTokenClaims claims =
         PolarisTokenClaims.of(token)
             .orElseThrow(
                 () ->
                     new CatalogAuthenticationException(
                         "the bearer token is not one Polaris issued, which names its principal"));
+    if (!accepts(token)) {
+      throw new CatalogAuthenticationException("invalid bearer token");
+    }
     Instant until = now.plus(CALLER_TTL);
     if (claims.expiresAt() != null && claims.expiresAt().isBefore(until)) {
       until = claims.expiresAt();
@@ -312,7 +355,7 @@ public final class PolarisCatalogConnector implements CatalogConnector {
     try {
       scoped = polaris.exchange(token, scope);
     } catch (PolarisException refused) {
-      if (refused.status() != 400 && refused.status() != 401) {
+      if (refused.status() != 400 && refused.status() != 401 && refused.status() != 403) {
         throw refused;
       }
       log.debug(
@@ -334,7 +377,10 @@ public final class PolarisCatalogConnector implements CatalogConnector {
    * itself, is taken as proof that Polaris accepted it.
    */
   private boolean accepts(String token) {
-    PolarisClient.Answer answer = polaris.get(TOKEN_CHECK, token);
+    return accepts(polaris.get(TOKEN_CHECK, token));
+  }
+
+  private static boolean accepts(PolarisClient.Answer answer) {
     if (answer.status() == 200
         || (answer.status() == 403 && FORBIDDEN.equals(answer.errorType()))) {
       return true;
@@ -393,6 +439,15 @@ public final class PolarisCatalogConnector implements CatalogConnector {
               + NAME
               + " catalog can't share it");
     }
+  }
+
+  private static String requireMetadataLocation(Asset asset, LoadedTable loaded) {
+    String metadataLocation = loaded.metadataLocation();
+    if (metadataLocation == null || metadataLocation.isBlank()) {
+      throw new CatalogException(
+          "Polaris returned table '" + asset.fullName() + "' without a metadata-location");
+    }
+    return metadataLocation;
   }
 
   private static String requireUuid(Asset asset, LoadedTable loaded) {

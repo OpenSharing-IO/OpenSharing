@@ -2,20 +2,21 @@ package io.opensharing.catalog.polaris;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.opensharing.catalog.polaris.FakePolaris.Reply;
-import io.opensharing.exception.CatalogException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -122,9 +123,8 @@ class PolarisAccessTokenTest {
     polaris.on("POST", PolarisClient.TOKEN_PATH, Reply.error(503, "ServiceUnavailableException"));
     PolarisAccessToken token = token();
 
-    assertThrows(PolarisException.class, token::get);
-    CatalogException recent = assertThrows(CatalogException.class, token::get);
-    assertEquals(PolarisException.class, recent.getCause().getClass());
+    PolarisException failed = assertThrows(PolarisException.class, token::get);
+    assertSame(failed, assertThrows(PolarisException.class, token::get));
     assertEquals(1, polaris.requests().size());
 
     clock.advance(PolarisAccessToken.RETRY_DELAY);
@@ -134,38 +134,48 @@ class PolarisAccessTokenTest {
 
   @Test
   void sharesOneFetchAmongCallersWhoNeedAToken() throws Exception {
-    CountDownLatch release = new CountDownLatch(1);
+    // The fetch is answered only once every caller is waiting, one for Polaris and the rest for
+    // that fetch, so a caller that fetched on its own would show up as a second request.
+    List<Thread> callerThreads = new CopyOnWriteArrayList<>();
+    AtomicBoolean allWaiting = new AtomicBoolean();
     polaris.on(
         "POST",
         PolarisClient.TOKEN_PATH,
         request -> {
-          issued.incrementAndGet();
-          try {
-            release.await(10, TimeUnit.SECONDS);
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-          }
+          allWaiting.set(awaitWaiting(callerThreads, 8));
           return Reply.ok(PolarisResponses.token("token-1", 3600));
         });
     PolarisAccessToken token = token();
-    ExecutorService callers = Executors.newFixedThreadPool(8);
+    ExecutorService callers =
+        Executors.newFixedThreadPool(
+            8,
+            task -> {
+              Thread thread = new Thread(task);
+              callerThreads.add(thread);
+              return thread;
+            });
     try {
       List<Future<String>> results = new ArrayList<>();
       for (int i = 0; i < 8; i++) {
         results.add(callers.submit(token::get));
       }
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-      while (issued.get() == 0 && System.nanoTime() < deadline) {
-        Thread.sleep(10);
-      }
-      release.countDown();
       for (Future<String> result : results) {
-        assertEquals("token-1", result.get(10, TimeUnit.SECONDS));
+        assertEquals("token-1", result.get(20, TimeUnit.SECONDS));
       }
     } finally {
       callers.shutdownNow();
     }
+    assertTrue(allWaiting.get(), "not every caller was waiting when the fetch was answered");
     assertEquals(1, polaris.requests().size());
+  }
+
+  @Test
+  void usesATokenForADayAtMostHoweverLongPolarisSaysItLasts() {
+    PolarisAccessToken token = tokenLasting(Long.MAX_VALUE);
+
+    assertEquals("token-1", token.get());
+    clock.advance(PolarisAccessToken.MAX_LIFETIME.minus(Duration.ofMinutes(1)));
+    assertEquals("token-2", token.get());
   }
 
   @Test
@@ -208,6 +218,28 @@ class PolarisAccessTokenTest {
         PolarisClient.TOKEN_PATH,
         request -> Reply.ok(PolarisResponses.token("token-" + issued.incrementAndGet(), seconds)));
     return token();
+  }
+
+  /** Whether all {@code count} of {@code threads} start waiting within ten seconds. */
+  private static boolean awaitWaiting(List<Thread> threads, int count) {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (System.nanoTime() < deadline) {
+      if (threads.size() == count && threads.stream().allMatch(PolarisAccessTokenTest::isWaiting)) {
+        return true;
+      }
+      try {
+        Thread.sleep(10);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return false;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isWaiting(Thread thread) {
+    Thread.State state = thread.getState();
+    return state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING;
   }
 
   private PolarisAccessToken token() {
