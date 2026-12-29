@@ -1,32 +1,14 @@
 from collections.abc import Callable
 from typing import TypeVar
 
-from ..errors import OpenSharingError
 from ..models import Asset, AssetType, Page, Schema, Share, Table, Volume
+from .response import (
+    invalid_response as _invalid,
+    optional_string as _string,
+    required_string as _required_string,
+)
 
 T = TypeVar("T")
-
-
-def _invalid() -> OpenSharingError:
-    return OpenSharingError(
-        "INVALID_RESPONSE", "Invalid OpenSharing discovery response.", http_status=200
-    )
-
-
-def _string(data: dict, field: str) -> str | None:
-    value = data.get(field)
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise _invalid()
-    return value
-
-
-def _required_string(data: dict, field: str) -> str:
-    value = _string(data, field)
-    if value is None:
-        raise _invalid()
-    return value
 
 
 def _page(data: object, decode_item: Callable[[object], T]) -> Page[T]:

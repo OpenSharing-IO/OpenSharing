@@ -1,4 +1,5 @@
 import json
+import time
 from dataclasses import replace
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -449,6 +450,73 @@ def test_invalid_asset_page_token_preserves_http_400(shared_assets, asset_type):
                 asset_type, shares[0].name, PageRequest(page_token="not-a-token")
             )
         assert_server_error(caught.value, 400, "INVALID_PARAMETER_VALUE")
+
+
+@pytest.mark.parametrize("name", ["landing", "orders"])
+def test_discovers_volume_and_obtains_scoped_credentials(discovery_assets, name):
+    path, shares, _expected = discovery_assets
+    with OpenSharingClient.from_profile(path) as client:
+        listed = next(
+            asset
+            for asset in client.list_assets(
+                AssetType.VOLUME, shares[0].name, "raw", PageRequest()
+            ).items
+            if asset.name == name
+        )
+        volume = client.volume(listed)
+        credentials = volume.generate_temporary_volume_credentials()
+        assert credentials.location == listed.storage_location
+        aws = credentials.aws_temp_credentials
+        assert aws is not None
+        assert aws.access_key_id and aws.secret_access_key and aws.session_token
+        assert (
+            aws.s3_endpoint is None
+            and aws.s3_region is None
+            and aws.s3_path_style_access is None
+        )
+        assert credentials.azure_user_delegation_sas is None
+        assert (
+            credentials.gcp_oauth_token is None and credentials.r2_credentials is None
+        )
+        assert credentials.expiration_time > time.time_ns() // 1_000_000
+        assert (
+            volume.generate_temporary_volume_credentials().aws_temp_credentials != aws
+        )
+
+
+@pytest.mark.parametrize("scenario", ["missing", "ungranted", "wrong_type"])
+def test_volume_credentials_preserve_not_found_errors(
+    discovery_assets, shared_assets, scenario
+):
+    path, shares, _expected = discovery_assets
+    _path, _profile, _shares, hidden = shared_assets
+    share = hidden if scenario == "ungranted" else shares[0].name
+    name = "trips" if scenario == "wrong_type" else "missing"
+    with OpenSharingClient.from_profile(path) as client:
+        volume = client.volume(Volume(name, share, "raw", "s3://unused/"))
+        with pytest.raises(OpenSharingError) as caught:
+            volume.generate_temporary_volume_credentials()
+        assert_server_error(caught.value, 404, "RESOURCE_DOES_NOT_EXIST")
+        assert caught.value.message == (
+            f"share '{share}' does not exist"
+            if scenario == "ungranted"
+            else f"volume 'raw.{name}' does not exist in share '{share}'"
+        )
+
+
+def test_volume_credentials_preserve_invalid_bearer_error(
+    discovery_assets, shared_assets
+):
+    path, shares, _expected = discovery_assets
+    _path, profile, _shares, _hidden = shared_assets
+    profile["bearerToken"] = "INVALID_TEST_TOKEN"
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    with OpenSharingClient.from_profile(path) as client:
+        volume = client.volume(Volume("landing", shares[0].name, "raw", "unused"))
+        with pytest.raises(OpenSharingError) as caught:
+            volume.generate_temporary_volume_credentials()
+        assert_server_error(caught.value, 401, "UNAUTHENTICATED")
+        assert "INVALID_TEST_TOKEN" not in str(caught.value)
 
 
 def assert_server_error(error, status, server_code):

@@ -3,7 +3,8 @@ from os import PathLike
 from types import TracebackType
 
 from .errors import OpenSharingError
-from .models import Asset, AssetType, Page, PageRequest, Schema, Share
+from .models import Asset, AssetType, Page, PageRequest, Schema, Share, Volume
+from .volume import VolumeClient
 from .options import ClientOptions
 
 
@@ -62,6 +63,10 @@ class OpenSharingClient(ABC):
 
         Missing or inaccessible assets raise OpenSharingError with server status and code.
         """
+
+    @abstractmethod
+    def volume(self, volume: Volume) -> VolumeClient:
+        """Return a volume facade using this client's transport and lifecycle."""
 
     @abstractmethod
     def close(self) -> None:

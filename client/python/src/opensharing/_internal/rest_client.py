@@ -1,7 +1,11 @@
 from os import PathLike
 
 from ..client import OpenSharingClient
-from ..models import Asset, AssetType, Page, PageRequest, Schema, Share
+from ..models import Asset, AssetType, Page, PageRequest, Schema, Share, Volume
+from ..credentials import TemporaryCredentials
+from ..volume import VolumeClient
+from .credentials import decode_credentials
+from .volume import _RestVolumeClient
 from ..options import ClientOptions
 from .profile_loader import load_profile
 from .discovery import (
@@ -85,6 +89,28 @@ class _RestOpenSharingClient(OpenSharingClient):
             {},
             lambda data: decode_asset(asset_type, data),
         )
+
+    def volume(self, volume: Volume) -> VolumeClient:
+        if not isinstance(volume, Volume):
+            raise TypeError("volume must be a Volume instance.")
+        _validate_name(volume.share, "share")
+        _validate_name(volume.schema, "schema")
+        _validate_name(volume.name, "name")
+        self._require_open()
+        path = (
+            "shares",
+            volume.share,
+            "schemas",
+            volume.schema,
+            "volumes",
+            volume.name,
+            "temporary-volume-credentials",
+        )
+        return _RestVolumeClient(lambda: self._volume_credentials(path))
+
+    def _volume_credentials(self, path: tuple[str, ...]) -> TemporaryCredentials:
+        self._require_open()
+        return self._transport.post(path, decode_credentials)
 
     def _require_open(self) -> None:
         if self._closed:

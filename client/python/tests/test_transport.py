@@ -22,7 +22,8 @@ def http_response(status, body):
 
 
 @pytest.mark.parametrize("phase", ["retry", "expired_before", "expired_during"])
-def test_authentication_runs_per_attempt_between_expiration_checks(phase):
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_authentication_runs_per_attempt_between_expiration_checks(phase, method):
     expiry = datetime(2030, 1, 1, tzinfo=timezone.utc)
     now = [expiry if phase == "expired_before" else expiry - timedelta(seconds=1)]
     with requests.Session() as session:
@@ -49,8 +50,16 @@ def test_authentication_runs_per_attempt_between_expiration_checks(phase):
             sleep=sleep,
         )
         auth.assert_not_called()
+
+        def send():
+            return (
+                transport.post(["credentials"], lambda data: data)
+                if method == "POST"
+                else transport.get(["shares"], {}, lambda data: data)
+            )
+
         if phase == "retry":
-            assert transport.get(["shares"], {}, lambda data: data) == {}
+            assert send() == {}
             assert auth.call_count == 2
             assert [
                 entry.args[0].headers["Authorization"]
@@ -59,7 +68,7 @@ def test_authentication_runs_per_attempt_between_expiration_checks(phase):
             sleep.assert_called_once_with(1)
         else:
             with pytest.raises(OpenSharingError) as caught:
-                transport.get(["shares"], {}, lambda data: data)
+                send()
             assert caught.value.code == "PROFILE_TOKEN_EXPIRED"
             assert auth.call_count == (0 if phase == "expired_before" else 1)
             session.send.assert_not_called()

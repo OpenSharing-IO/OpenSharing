@@ -8,7 +8,17 @@ from opensharing import (
     Share,
     Table,
     Volume,
+    VolumeClient,
+    TemporaryCredentials,
+    GcpOauthToken,
 )
+
+
+class FakeVolumeClient(VolumeClient):
+    def generate_temporary_volume_credentials(self) -> TemporaryCredentials:
+        return TemporaryCredentials(
+            "file:///tmp/shared", 0, gcp_oauth_token=GcpOauthToken("TEST_SECRET_OAUTH")
+        )
 
 
 class FakeClient(OpenSharingClient):
@@ -41,6 +51,9 @@ class FakeClient(OpenSharingClient):
     ) -> Page[Asset]:
         return self.list_assets(asset_type, share, "raw", page_request)
 
+    def volume(self, volume: Volume) -> VolumeClient:
+        return FakeVolumeClient()
+
     def close(self) -> None:
         self.closed = True
 
@@ -69,5 +82,11 @@ def share_names(client: OpenSharingClient) -> tuple[str, ...]:
 
 def test_connector_accepts_a_fake_without_profile_or_transport() -> None:
     client = FakeClient()
+    assert (
+        client.volume(Volume("v", "s", "r", "file:///tmp/shared"))
+        .generate_temporary_volume_credentials()
+        .location
+        == "file:///tmp/shared"
+    )
     assert share_names(client) == ("shared",)
     assert client.closed
