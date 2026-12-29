@@ -248,6 +248,26 @@ jobs:
             pagination, concurrent updates, and compatibility with existing
             Delta Sharing clients. Verify findings against surrounding code.
             Omit issues already enforced by CI.
+
+            A Medium or higher finding blocks the merge, so rate by impact.
+            High: a supported caller or configuration hits it, and it leaks
+            data or credentials, corrupts data, or breaks existing clients.
+            Medium: the change weakens an authorization or credential check,
+            makes the server diverge from spec/, or lets a realistic input
+            give a wrong result, exhaust server resources, or fail in a way
+            that hides its cause. Any request a recipient can send is a
+            realistic input. A security flaw that such a request or a
+            supported configuration can reach, such as injection, unsafe data
+            handling, a signed URL with a wider scope or a longer life, or a
+            secret in a log, is at least Medium. Low: everything else,
+            including missing or incomplete tests (security behavior with no
+            test at all is Medium), hardening against catalog responses or
+            settings that no supported configuration produces, and
+            alternative designs. When the description says a later pull
+            request of the same stack closes a gap that is not about
+            security, credentials or authorization, and nothing outside this
+            change (no other code, client request or setting) can reach the
+            gap yet, the gap is Low. Report each root cause once.
           effort: medium
           review_concurrency: '2'
           review_task_timeout: '15'
