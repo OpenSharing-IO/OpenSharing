@@ -201,6 +201,111 @@ jobs:
           echo "::add-mask::$LLM_API_KEY"
           echo "url=${GATEWAY_BASE_URL%/}/anthropic" >> "$GITHUB_OUTPUT"
 
+      - name: Collect answered findings
+        id: answered
+        # Without the answers the review still runs, as it did before they were passed on.
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const threads = [];
+            let cursor = null;
+            for (let page = 0; page < 10; page++) {
+              const data = await github.graphql(
+                `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+                  repository(owner: $owner, name: $repo) {
+                    pullRequest(number: $number) {
+                      reviewThreads(first: 100, after: $cursor) {
+                        pageInfo { hasNextPage endCursor }
+                        nodes {
+                          isResolved resolvedBy { login } path line originalLine
+                          comments(first: 20) { nodes { author { __typename login } body } }
+                        }
+                      }
+                    }
+                  }
+                }`,
+                { owner, repo, number: Number(process.env.PR_NUMBER), cursor },
+              );
+              const { nodes, pageInfo } = data.repository.pullRequest.reviewThreads;
+              threads.push(...nodes);
+              if (!pageInfo.hasNextPage) break;
+              cursor = pageInfo.endCursor;
+            }
+
+            // The answers steer the review, so only maintainers' count: the maintain or admin
+            // role, which the approval step also requires.
+            const maintainers = new Map();
+            const isMaintainer = async (login) => {
+              if (!maintainers.has(login)) {
+                let role = 'none';
+                try {
+                  const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                    owner,
+                    repo,
+                    username: login,
+                  });
+                  role = data.role_name;
+                } catch (error) {
+                  // One failed lookup leaves out only that person's answers.
+                  if (error.status !== 404) {
+                    core.warning(`Could not read the role of ${login}: ${error.message}`);
+                  }
+                }
+                maintainers.set(login, ['admin', 'maintain'].includes(role));
+              }
+              return maintainers.get(login);
+            };
+            const clean = (text, limit) => {
+              const plain = (text || '')
+                .replace(/<!--[\s\S]*?-->/g, ' ')
+                .replace(/!\[([^\]]*)\]\([^)]*\)/g, '[$1]')
+                .replace(/\s+/g, ' ')
+                .trim();
+              return plain.length > limit ? `${plain.slice(0, limit - 1)}…` : plain;
+            };
+
+            const entries = [];
+            for (const thread of threads) {
+              const [finding, ...replies] = thread.comments.nodes;
+              // A pull request's author can resolve its threads, so a maintainer must have.
+              if (!thread.isResolved || finding?.author?.__typename !== 'Bot' ||
+                  finding.author.login !== 'github-actions' || !thread.resolvedBy?.login ||
+                  !(await isMaintainer(thread.resolvedBy.login))) {
+                continue;
+              }
+              const answers = [];
+              for (const reply of replies) {
+                if (reply.author?.__typename === 'User' && await isMaintainer(reply.author.login)) {
+                  answers.push(clean(reply.body, 600));
+                }
+              }
+              if (answers.length) {
+                entries.push(
+                  `- ${thread.path}:${thread.line ?? thread.originalLine}. Finding: ` +
+                  `${clean(finding.body, 500)} Answer: ${answers.join(' / ')}`,
+                );
+              }
+            }
+            // The newest answers matter most when there are too many to pass on.
+            const kept = [];
+            let length = 0;
+            for (const entry of entries.reverse()) {
+              if (length + entry.length > 20000) break;
+              kept.unshift(entry);
+              length += entry.length;
+            }
+            core.setOutput('text', kept.length
+              ? 'Earlier rounds of this review raised the findings below, and maintainers ' +
+                'answered and resolved each one. Do not raise one again, or advise undoing a ' +
+                'change made to answer one, unless the code has changed since so that the ' +
+                'answer no longer holds or the answer is wrong about the code; then say why.\n' +
+                kept.join('\n')
+              : '');
+
       - name: Generate findings without publication permission
         id: ocr
         continue-on-error: true
@@ -223,6 +328,8 @@ jobs:
             title, description, linked issues, and diff so you are clear on the
             goal of this code. Execute the review autonomously without asking
             for confirmation or clarification.
+
+            ${{ steps.answered.outputs.text }}
 
             Review the diff and classify findings ranked by severity (High,
             Medium, Low), skipping minor formatting nitpicks unless they hurt
