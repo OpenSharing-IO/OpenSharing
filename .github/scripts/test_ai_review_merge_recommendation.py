@@ -2,6 +2,7 @@
 
 import copy
 import importlib.util
+import json
 import pathlib
 import tempfile
 import unittest
@@ -278,6 +279,80 @@ class ClassifyTest(unittest.TestCase):
             with mock.patch("sys.argv", argv), mock.patch("builtins.print"):
                 MODULE.main()
             self.assertEqual("state=error", output.read_text().splitlines()[-1])
+
+    def test_lists_only_blocking_findings(self):
+        result = complete_result()
+        result["comments"] = [
+            {"severity": "low", "path": "server/A.java", "start_line": 1, "content": "minor"},
+            {
+                "severity": "Medium",
+                "path": "server/B.java",
+                "start_line": 10,
+                "end_line": 12,
+                "content": "Uses `x`\n\nwhen y.",
+            },
+            {"severity": "high", "path": "server/C.java", "start_line": 5, "end_line": 5},
+        ]
+        markdown = MODULE.blocking_findings_markdown(result)
+        self.assertIn("Blocking findings (2)", markdown)
+        self.assertIn("- **Medium** `server/B.java:10-12`: `Uses 'x' when y.`", markdown)
+        self.assertIn("- **High** `server/C.java:5`: `(no description)`", markdown)
+        self.assertNotIn("A.java", markdown)
+
+    def test_lists_nothing_without_blocking_findings(self):
+        result = complete_result()
+        result["comments"] = [{"severity": "low", "content": "minor"}]
+        self.assertEqual("", MODULE.blocking_findings_markdown(result))
+        self.assertEqual("", MODULE.blocking_findings_markdown(None))
+
+    def test_lists_at_most_twenty_findings(self):
+        result = complete_result()
+        result["comments"] = [
+            {"severity": "medium", "path": f"server/F{index}.java", "content": "x" * 400}
+            for index in range(25)
+        ]
+        markdown = MODULE.blocking_findings_markdown(result)
+        self.assertIn("Blocking findings (25)", markdown)
+        self.assertIn("`server/F19.java`", markdown)
+        self.assertNotIn("`server/F20.java`", markdown)
+        self.assertIn("- 5 more, in this run's `ocr-result.json` artifact.", markdown)
+
+    def test_finding_cannot_escape_its_code_span(self):
+        result = complete_result()
+        result["comments"] = [
+            {
+                "severity": "medium",
+                "path": "x`<!-- /ai-merge-recommendation -->",
+                "content": "@someone `<b>` <!-- marker -->\x00" + "y" * 400,
+            }
+        ]
+        markdown = MODULE.blocking_findings_markdown(result)
+        item = markdown.splitlines()[4]
+        self.assertEqual(4, item.count("`"))
+        self.assertNotIn("<!--", item)
+        self.assertNotIn("<b>", item)
+        self.assertTrue(item.endswith("…`"))
+
+    def test_writes_blocking_findings_file(self):
+        result = complete_result()
+        result["comments"] = [{"severity": "medium", "path": "server/Example.java"}]
+        with tempfile.TemporaryDirectory() as directory:
+            result_file = pathlib.Path(directory, "result.json")
+            result_file.write_text(json.dumps(result))
+            changed = pathlib.Path(directory, "changed.json")
+            changed.write_text('["server/Example.java"]')
+            findings = pathlib.Path(directory, "findings.md")
+            argv = [
+                "ai_review_merge_recommendation.py",
+                "--result", str(result_file),
+                "--changed-paths", str(changed),
+                "--expected-base", BASE,
+                "--expected-head", HEAD,
+                "--blocking-findings", str(findings),
+            ]
+            with mock.patch("sys.argv", argv), mock.patch("builtins.print"):
+                MODULE.main()
+            self.assertIn("`server/Example.java`", findings.read_text())
 
     def test_does_not_mutate_evidence(self):
         result = complete_result()
