@@ -120,8 +120,8 @@ public class ShareService {
     String newOwnerId = request.ownerId();
     boolean transfers = newOwnerId != null;
     if (transfers) {
-      // No admin re-check inside the transaction: the flag comes from this request's
-      // authentication, which cannot change while the request is served.
+      // No admin re-check inside the transaction: once read, the caller's admin flag stays the
+      // same for the whole request.
       Ownership.checkAdminTransferOwner(
           user, "share '" + existing.getName() + "'", newOwnerId, otherChanges(request));
     } else {

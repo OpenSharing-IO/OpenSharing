@@ -63,9 +63,13 @@ public final class OpenSharingServer implements AutoCloseable {
    * If startup fails, the database connections are closed.
    */
   public static OpenSharingServer start(ServerProperties properties) {
+    return start(properties, catalog(properties));
+  }
+
+  /** Starts like {@link #start(ServerProperties)}, serving {@code catalog} as the catalog. */
+  static OpenSharingServer start(ServerProperties properties, CatalogConnector catalog) {
     String publicUrl = properties.getPublicUrl();
     String serverId = properties.get(Property.SERVER_ID);
-    CatalogConnector catalog = catalog(properties);
     JpaTransactions transactions = new JpaTransactions(OpenSharing.entities());
     try {
       OpenSharing openSharing =

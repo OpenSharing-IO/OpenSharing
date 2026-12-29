@@ -46,8 +46,7 @@ public interface CatalogConnector {
    * @param pageToken null for the first page, otherwise a token from the same listing
    * @param auth the caller's credentials; the catalog returns only the assets they may see
    */
-  default AssetPage listChildren(
-      Asset parent, int maxResults, String pageToken, AuthContext auth) {
+  default AssetPage listChildren(Asset parent, int maxResults, String pageToken, AuthContext auth) {
     throw new UnsupportedAssetTypeException(
         "the " + name() + " catalog cannot list the contents of a " + parent.type());
   }
@@ -67,7 +66,11 @@ public interface CatalogConnector {
    * @param privilege the privilege the action needs, or null to authenticate only
    * @return the caller as the catalog knows them. {@code userId} must be set: OpenSharing keeps it
    *     as the caller's durable identity, such as the owner of the shares they create, and uses it
-   *     on later calls made for them. {@code userName} is optional and only used for display
+   *     on later calls made for them. {@code userName} is optional and only used for display. A
+   *     catalog whose admin check costs calls can return the caller from {@link
+   *     UserContext#withAdminCheck}, so that it is checked only for an action that needs it. Its
+   *     answer is kept for the returned caller, so return a new one for each call, never one
+   *     cached or shared across requests
    */
   UserContext authorize(AuthContext auth, Privilege privilege);
 }

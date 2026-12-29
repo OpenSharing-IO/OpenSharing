@@ -20,7 +20,9 @@ public final class Ownership {
    * transfer, and the transfer must be the request's only change, so nothing else rides in past
    * the owner. The admin flag is the one the caller's authentication produced: in the standalone
    * server that is {@code ProviderTokenDecorator}'s {@code authorize} result; an embedding host
-   * delegates authentication to itself and sets the flag.
+   * delegates authentication to itself and sets the flag. For a user from {@link
+   * UserContext#withAdminCheck}, reading the flag here is what asks the catalog, and a check that
+   * fails fails the transfer.
    */
   public static void checkAdminTransferOwner(
       UserContext user, String what, String newOwnerId, boolean otherChanges) {
