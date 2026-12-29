@@ -325,12 +325,21 @@ def test_navigation_encodes_raw_names_and_uses_one_request(
 ):
     client, session, _ = configured_client
     fixture = json.loads((shared_fixtures / "transport/path-segments.json").read_text())
-    session.send.return_value = response({"share": {"name": "returned"}})
+    session.send.return_value = response(
+        {"share": {"name": "returned"}}
+        if operation == "getShare"
+        else {"items": [{"name": "raw", "share": "returned"}]}
+    )
+    expected = (
+        Share("returned")
+        if operation == "getShare"
+        else Page([Schema("raw", "returned")])
+    )
     for name, encoded in zip(
         fixture["segments"], fixture["encodedPath"].lstrip("/").split("/")
     ):
         session.send.reset_mock()
-        navigation(client, operation, name)
+        assert navigation(client, operation, name) == expected
         sent = session.send.call_args.args[0]
         assert sent.method == "GET"
         assert urlsplit(sent.url).path == "/open-sharing/shares/" + encoded + (

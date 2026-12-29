@@ -234,10 +234,12 @@ def test_lists_no_schemas_in_an_empty_granted_share(shared_assets):
 @pytest.mark.parametrize("missing", [False, True])
 def test_list_schemas_preserves_missing_and_ungranted_errors(shared_assets, missing):
     path, _profile, _shares, hidden = shared_assets
+    name = hidden + ("-missing" if missing else "")
     with OpenSharingClient.from_profile(path) as client:
         with pytest.raises(OpenSharingError) as caught:
-            client.list_schemas(hidden + ("-missing" if missing else ""), PageRequest())
+            client.list_schemas(name, PageRequest())
         assert_server_error(caught.value, 404, "RESOURCE_DOES_NOT_EXIST")
+        assert caught.value.message == f"share '{name}' does not exist"
 
 
 def test_list_schemas_preserves_invalid_token_error(shared_assets):

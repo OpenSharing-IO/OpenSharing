@@ -44,6 +44,7 @@ class Share:
             for item in fields(self)
         )
 
+
 @dataclass(frozen=True, slots=True)
 class Schema:
     name: str
