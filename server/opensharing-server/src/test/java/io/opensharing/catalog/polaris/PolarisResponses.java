@@ -6,7 +6,9 @@ final class PolarisResponses {
   static final String TABLE_UUID = "1e8a2f3c-9b4d-4c3e-8f21-6f0d3a7b9c10";
   static final String LOCATION = "s3://bucket/sales/campaigns";
   static final String METADATA_LOCATION = LOCATION + "/metadata/00002-4b1c.metadata.json";
-  static final String EXPIRES_AT_MS = "1767225600000";
+
+  /** 2100-01-01T00:00:00Z, so a check against the clock never finds these credentials expired. */
+  static final String EXPIRES_AT_MS = "4102444800000";
 
   private PolarisResponses() {}
 

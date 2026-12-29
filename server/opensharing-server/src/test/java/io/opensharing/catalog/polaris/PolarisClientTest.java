@@ -244,7 +244,38 @@ class PolarisClientTest {
 
     String table = client.loadTable(TABLE, "server-token", true, false).toString();
 
-    assertFalse(table.contains("secret-of-key-id"), table);
+    for (String secret : List.of("secret-of-key-id", "session-of-key-id", "server-token")) {
+      assertFalse(table.contains(secret), table);
+    }
     assertTrue(table.contains("s3.secret-access-key"), table);
+  }
+
+  @Test
+  void refusesStorageCredentialsThatAreNotAListOfObjects() {
+    Map<String, String> refusals =
+        Map.of(
+            "{\"prefix\": \"s3://b\"}", "storage-credentials that are not a list",
+            "\"none\"", "storage-credentials that are not a list",
+            "[\"s3://b\"]", "a storage credential that is not an object");
+    refusals.forEach(
+        (credentials, refusal) -> {
+          polaris.on(
+              "GET",
+              TABLE_PATH,
+              Reply.ok(
+                  "{\"metadata-location\": \"m\", \"metadata\": "
+                      + PolarisResponses.metadata()
+                      + ", \"storage-credentials\": "
+                      + credentials
+                      + "}"));
+
+          CatalogException refused =
+              assertThrows(
+                  CatalogException.class,
+                  () -> client.loadTable(TABLE, "server-token", true, false));
+          assertEquals(
+              "Polaris answered GET /api/catalog/v1" + TABLE.path() + " with " + refusal,
+              refused.getMessage());
+        });
   }
 }

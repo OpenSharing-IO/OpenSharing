@@ -112,7 +112,7 @@ final class PolarisClient {
         text(body, "metadata-location"),
         metadata,
         strings(body.get("config")),
-        vended(body.get("storage-credentials")));
+        vended(body.get("storage-credentials"), "GET " + path));
   }
 
   /**
@@ -282,12 +282,25 @@ final class PolarisClient {
     }
   }
 
-  private static List<Vended> vended(JsonNode credentials) {
+  /**
+   * The {@code storage-credentials} of a loadTable answer. Any other shape than a list of objects
+   * fails, rather than reading as no credentials, which would leave those in {@code config}.
+   */
+  private static List<Vended> vended(JsonNode credentials, String call) {
     List<Vended> vended = new ArrayList<>();
-    if (credentials != null) {
-      for (JsonNode credential : credentials) {
-        vended.add(new Vended(text(credential, "prefix"), strings(credential.get("config"))));
+    if (credentials == null || credentials.isNull()) {
+      return List.of();
+    }
+    if (!credentials.isArray()) {
+      throw new CatalogException(
+          "Polaris answered " + call + " with storage-credentials that are not a list");
+    }
+    for (JsonNode credential : credentials) {
+      if (!credential.isObject()) {
+        throw new CatalogException(
+            "Polaris answered " + call + " with a storage credential that is not an object");
       }
+      vended.add(new Vended(text(credential, "prefix"), strings(credential.get("config"))));
     }
     return List.copyOf(vended);
   }
