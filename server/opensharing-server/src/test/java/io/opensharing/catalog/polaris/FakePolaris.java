@@ -91,7 +91,11 @@ final class FakePolaris implements AutoCloseable {
         Server.builder()
             .http(0)
             .serviceUnder(
-                "/", (ctx, req) -> HttpResponse.of(req.aggregate().thenApply(this::answer)))
+                "/",
+                // Off the event loop, so a test's answer that blocks holds up no other request.
+                (ctx, req) ->
+                    HttpResponse.of(
+                        req.aggregate().thenApplyAsync(this::answer, ctx.blockingTaskExecutor())))
             .build();
     server.start().join();
   }
