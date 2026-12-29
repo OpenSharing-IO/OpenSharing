@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from opensharing import OpenSharingClient, OpenSharingError, PageRequest, Share
+from opensharing import OpenSharingClient, OpenSharingError, PageRequest, Schema, Share
 
 PROTOCOL = "/sdk-tests/open-sharing"
 
@@ -39,6 +39,7 @@ def shared_assets(reference_server, tmp_path):
                 {"team": "research", "region": "EU"},
             )
         )
+    hidden = shares[2].name
     shares = tuple(shares[:2])
     recipient_name = prefix + "-recipient"
     created = provider.post(
@@ -60,18 +61,16 @@ def shared_assets(reference_server, tmp_path):
             api + f"/shares/{share.name}/permissions",
             headers=headers,
             timeout=10,
-            json={
-                "changes": [{"recipientName": recipient_name, "add": ["SELECT"]}]
-            },
+            json={"changes": [{"recipientName": recipient_name, "add": ["SELECT"]}]},
         )
         assert granted.status_code == 200
     path = tmp_path / "recipient.share"
     path.write_text(json.dumps(profile), encoding="utf-8")
-    return path, profile, shares
+    return path, profile, shares, hidden
 
 
 def test_discovers_only_granted_shares(shared_assets):
-    path, _profile, shares = shared_assets
+    path, _profile, shares, _hidden = shared_assets
     with OpenSharingClient.from_profile(path) as client:
         page = client.list_shares(PageRequest())
         assert [share.name for share in page.items] == [share.name for share in shares]
@@ -79,13 +78,13 @@ def test_discovers_only_granted_shares(shared_assets):
 
 
 def test_preserves_share_metadata(shared_assets):
-    path, _profile, shares = shared_assets
+    path, _profile, shares, _hidden = shared_assets
     with OpenSharingClient.from_profile(path) as client:
         assert client.list_shares(PageRequest()).items == shares
 
 
 def test_paginates_without_repeating_shares(shared_assets):
-    path, _profile, shares = shared_assets
+    path, _profile, shares, _hidden = shared_assets
     with OpenSharingClient.from_profile(path) as client:
         first = client.list_shares(PageRequest(max_results=1))
         assert first.items == (shares[0],)
@@ -98,7 +97,7 @@ def test_paginates_without_repeating_shares(shared_assets):
 
 
 def test_zero_page_size_retains_continuation(shared_assets):
-    path, _profile, shares = shared_assets
+    path, _profile, shares, _hidden = shared_assets
     with OpenSharingClient.from_profile(path) as client:
         empty = client.list_shares(PageRequest(max_results=0))
         assert empty.items == ()
@@ -109,7 +108,7 @@ def test_zero_page_size_retains_continuation(shared_assets):
 
 
 def test_invalid_page_token_retains_http_400(shared_assets):
-    path, _profile, _shares = shared_assets
+    path, _profile, _shares, _hidden = shared_assets
     with OpenSharingClient.from_profile(path) as client:
         with pytest.raises(OpenSharingError) as malformed:
             client.list_shares(PageRequest(page_token="not-a-token"))
@@ -117,7 +116,7 @@ def test_invalid_page_token_retains_http_400(shared_assets):
 
 
 def test_invalid_bearer_token_retains_http_401(shared_assets):
-    path, profile, _shares = shared_assets
+    path, profile, _shares, _hidden = shared_assets
     profile["bearerToken"] = "INVALID_TEST_TOKEN"
     profile["expirationTime"] = "unrecognized"
     path.write_text(json.dumps(profile), encoding="utf-8")
@@ -129,7 +128,7 @@ def test_invalid_bearer_token_retains_http_401(shared_assets):
 
 
 def test_retains_configured_endpoint_path_prefix(shared_assets):
-    path, profile, shares = shared_assets
+    path, profile, shares, _hidden = shared_assets
     assert urlsplit(profile["endpoint"]).path == PROTOCOL
     with OpenSharingClient.from_profile(path) as client:
         assert client.list_shares(PageRequest()).items == shares
@@ -137,11 +136,129 @@ def test_retains_configured_endpoint_path_prefix(shared_assets):
 
 @pytest.mark.parametrize("value", ["2000-01-01", "2000-01-01T12:00Z", "unrecognized"])
 def test_unrecognized_expiration_leaves_authentication_to_server(shared_assets, value):
-    path, profile, shares = shared_assets
+    path, profile, shares, _hidden = shared_assets
     profile["expirationTime"] = value
     path.write_text(json.dumps(profile), encoding="utf-8")
     with OpenSharingClient.from_profile(path) as client:
         assert client.list_shares(PageRequest()).items == shares
+
+
+def test_gets_complete_share_metadata_with_case_insensitive_lookup(shared_assets):
+    path, _profile, shares, _hidden = shared_assets
+    with OpenSharingClient.from_profile(path) as client:
+        assert client.get_share(shares[0].name.upper()) == shares[0]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_get_share_preserves_missing_and_ungranted_errors(shared_assets, missing):
+    path, _profile, _shares, hidden = shared_assets
+    name = hidden + ("-missing" if missing else "")
+    with OpenSharingClient.from_profile(path) as client:
+        with pytest.raises(OpenSharingError) as caught:
+            client.get_share(name)
+        assert_server_error(caught.value, 404, "RESOURCE_DOES_NOT_EXIST")
+        assert caught.value.message == f"share '{name}' does not exist"
+
+
+@pytest.fixture
+def schema_assets(shared_assets, reference_server):
+    _path, _profile, shares, _hidden = shared_assets
+    base, provider = reference_server
+    updated = provider.patch(
+        base + f"/api/1.0/opensharing/provider/shares/{shares[0].name}",
+        headers={"Authorization": "Bearer alice-token"},
+        timeout=10,
+        json={
+            "updates": [
+                {
+                    "action": "ADD",
+                    "dataObject": {"name": source, "type": "TABLE", "sharedAs": alias},
+                }
+                for source, alias in [
+                    ("main.sales.table1", "alpha.one"),
+                    ("main.sales.orders", "alpha.two"),
+                    ("main.hr.salaries", "beta.one"),
+                ]
+            ]
+        },
+    )
+    assert updated.status_code == 200
+    return shared_assets, (
+        Schema("alpha", shares[0].name),
+        Schema("beta", shares[0].name),
+    )
+
+
+def test_lists_distinct_exposed_schema_aliases(schema_assets):
+    (path, _profile, shares, _hidden), expected = schema_assets
+    with OpenSharingClient.from_profile(path) as client:
+        page = client.list_schemas(shares[0].name.upper(), PageRequest())
+        assert page.items == expected
+        assert page.next_page_token is None
+
+
+def test_paginates_schemas(schema_assets):
+    (path, _profile, shares, _hidden), expected = schema_assets
+    with OpenSharingClient.from_profile(path) as client:
+        first = client.list_schemas(shares[0].name, PageRequest(max_results=1))
+        assert first.items == expected[:1]
+        assert first.next_page_token
+        second = client.list_schemas(
+            shares[0].name, PageRequest(max_results=1, page_token=first.next_page_token)
+        )
+        assert second.items == expected[1:]
+        assert second.next_page_token is None
+
+
+def test_zero_schema_page_size_retains_continuation(schema_assets):
+    (path, _profile, shares, _hidden), expected = schema_assets
+    with OpenSharingClient.from_profile(path) as client:
+        empty = client.list_schemas(shares[0].name, PageRequest(max_results=0))
+        assert empty.items == ()
+        assert empty.next_page_token
+        resumed = client.list_schemas(
+            shares[0].name, PageRequest(page_token=empty.next_page_token)
+        )
+        assert resumed.items == expected
+        assert resumed.next_page_token is None
+
+
+def test_lists_no_schemas_in_an_empty_granted_share(shared_assets):
+    path, _profile, shares, _hidden = shared_assets
+    with OpenSharingClient.from_profile(path) as client:
+        page = client.list_schemas(shares[1].name, PageRequest())
+        assert page.items == ()
+        assert page.next_page_token is None
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_list_schemas_preserves_missing_and_ungranted_errors(shared_assets, missing):
+    path, _profile, _shares, hidden = shared_assets
+    with OpenSharingClient.from_profile(path) as client:
+        with pytest.raises(OpenSharingError) as caught:
+            client.list_schemas(hidden + ("-missing" if missing else ""), PageRequest())
+        assert_server_error(caught.value, 404, "RESOURCE_DOES_NOT_EXIST")
+
+
+def test_list_schemas_preserves_invalid_token_error(shared_assets):
+    path, _profile, shares, _hidden = shared_assets
+    with OpenSharingClient.from_profile(path) as client:
+        with pytest.raises(OpenSharingError) as caught:
+            client.list_schemas(shares[0].name, PageRequest(page_token="not-a-token"))
+        assert_server_error(caught.value, 400, "INVALID_PARAMETER_VALUE")
+
+
+def test_navigation_preserves_invalid_bearer_error(shared_assets):
+    path, profile, shares, _hidden = shared_assets
+    profile["bearerToken"] = "INVALID_TEST_TOKEN"
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    with OpenSharingClient.from_profile(path) as client:
+        with pytest.raises(OpenSharingError) as share_error:
+            client.get_share(shares[0].name)
+        assert_server_error(share_error.value, 401, "UNAUTHENTICATED")
+        with pytest.raises(OpenSharingError) as schema_error:
+            client.list_schemas(shares[0].name, PageRequest())
+        assert_server_error(schema_error.value, 401, "UNAUTHENTICATED")
 
 
 def assert_server_error(error, status, server_code):

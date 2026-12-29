@@ -3,7 +3,7 @@ from os import PathLike
 from types import TracebackType
 
 from .errors import OpenSharingError
-from .models import Page, PageRequest, Share
+from .models import Page, PageRequest, Schema, Share
 from .options import ClientOptions
 
 
@@ -21,6 +21,14 @@ class OpenSharingClient(ABC):
     @abstractmethod
     def list_shares(self, page_request: PageRequest) -> Page[Share]:
         """Return one page of shares visible to the recipient."""
+
+    @abstractmethod
+    def get_share(self, share: str) -> Share:
+        """Return metadata for a share visible to the recipient."""
+
+    @abstractmethod
+    def list_schemas(self, share: str, page_request: PageRequest) -> Page[Schema]:
+        """Return one page of exposed schemas in the share."""
 
     @abstractmethod
     def close(self) -> None:

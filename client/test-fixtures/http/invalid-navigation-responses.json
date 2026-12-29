@@ -1,0 +1,26 @@
+{
+  "getShare": [
+    null, [], true, 123, "sales", {},
+    {"share": null}, {"share": []}, {"share": true}, {"share": 123}, {"share": "sales"},
+    {"share": {}}, {"share": {"name": null}}, {"share": {"name": 123}},
+    {"share": {"name": "sales", "id": false}},
+    {"share": {"name": "sales", "displayName": []}},
+    {"share": {"name": "sales", "comment": {}}},
+    {"share": {"name": "sales", "properties": []}},
+    {"share": {"name": "sales", "properties": {"team": null}}},
+    {"share": {"name": "sales", "properties": {"team": 123}}}
+  ],
+  "listSchemas": [
+    null, [], true, 123, "schemas",
+    {"items": {}}, {"items": false}, {"items": ""},
+    {"items": [null]}, {"items": [[]]}, {"items": [false]},
+    {"items": [{}]}, {"items": [{"name": "raw"}]}, {"items": [{"share": "sales"}]},
+    {"items": [{"name": null, "share": "sales"}]},
+    {"items": [{"name": "raw", "share": null}]},
+    {"items": [{"name": 123, "share": "sales"}]},
+    {"items": [{"name": "raw", "share": false}]},
+    {"items": [{"name": [], "share": "sales"}]},
+    {"items": [{"name": "raw", "share": {}}]},
+    {"nextPageToken": 123}, {"nextPageToken": false}, {"nextPageToken": []}
+  ]
+}

@@ -1,7 +1,7 @@
 # OpenSharing Python client
 
 Python 3.10+. Import public types from `opensharing`.
-Supports profile-based initialization, one-page share discovery, and close for issue [#253].
+Supports profile-based initialization, share lookup, one-page share/schema listing, and close for issue [#253].
 Subclass the public `OpenSharingClient` abstract base class to supply a test double;
 `from_profile` creates the internal REST implementation.
 This API is unreleased. Independent implementations must implement new abstract
@@ -17,6 +17,13 @@ with OpenSharingClient.from_profile("recipient.share") as client:
 ```
 
 To continue pagination, pass `page.next_page_token` in the next `PageRequest`.
+Use `client.get_share("sales")` to fetch a share's metadata directly and
+`client.list_schemas("sales", PageRequest(max_results=100))` to list its exposed
+schemas. Each `Schema` contains its `name` and containing `share`. List calls
+return one page; a continuation token may accompany an empty page.
+Missing or inaccessible shares raise `OpenSharingError` with the server's
+status and error code.
+
 Initialization validates the local profile and creates a reusable HTTP session without connecting.
 Concurrent requests share a Requests Session and rely on Requests/urllib3 connection
 pooling. The SDK keeps session configuration fixed and adds no send lock. Finish
