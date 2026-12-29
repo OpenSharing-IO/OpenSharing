@@ -24,6 +24,7 @@ import io.opensharing.catalog.polaris.FakePolaris.Reply;
 import io.opensharing.catalog.polaris.FakePolaris.Request;
 import io.opensharing.exception.AssetAccessDeniedException;
 import io.opensharing.exception.AssetNotFoundException;
+import io.opensharing.exception.CatalogAuthenticationException;
 import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.UnsupportedAssetTypeException;
 import java.time.Clock;
@@ -197,6 +198,35 @@ class PolarisCatalogConnectorTest {
   }
 
   @Test
+  void retriesWithANewServerTokenWhenPolarisRejectsTheCurrentOne() {
+    polaris.on(
+        "GET",
+        TABLE_PATH,
+        request ->
+            "server-token-1".equals(request.bearerToken())
+                ? Reply.error(401, "NotAuthorizedException")
+                : Reply.ok(PolarisResponses.loadTable(PolarisResponses.metadata())));
+
+    connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, FOR_RECIPIENT);
+
+    assertEquals(
+        List.of("server-token-1", "server-token-2"),
+        polaris.requests("GET", TABLE_PATH).stream().map(Request::bearerToken).toList());
+  }
+
+  @Test
+  void failsAsTheCatalogWhenPolarisRejectsTheServersNewTokenToo() {
+    polaris.on("GET", TABLE_PATH, Reply.error(401, "NotAuthorizedException"));
+
+    // Not as an authentication failure, which would read as the caller's own.
+    CatalogException failed =
+        assertThrows(
+            CatalogException.class,
+            () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, FOR_RECIPIENT));
+    assertFalse(failed instanceof CatalogAuthenticationException);
+  }
+
+  @Test
   void failsAsTheCatalogWhenPolarisWontIssueTheServerAToken() {
     // As a proxy that isn't Polaris might answer, which mustn't read as a missing table.
     polaris.on("POST", PolarisClient.TOKEN_PATH, Reply.error(404, "NotFoundException"));
@@ -239,7 +269,6 @@ class PolarisCatalogConnectorTest {
             "write.object-storage.path",
             "write.folder-storage.path",
             "write.metadata.path")) {
-      // Even with write.data.path under the location, files the others put elsewhere stay there.
       serveTable(
           PolarisResponses.metadata(
               PolarisResponses.LOCATION,
@@ -260,6 +289,23 @@ class PolarisCatalogConnectorTest {
   }
 
   @Test
+  void refusesATableWithAnOldDataPathOutsideItsLocationThoughTheCurrentOneIsUnder() {
+    // Files written while write.folder-storage.path was in force stay there.
+    serveTable(
+        PolarisResponses.metadata(
+            PolarisResponses.LOCATION,
+            PolarisResponses.TABLE_UUID,
+            "{\"write.data.path\": \"%s/data\", \"write.folder-storage.path\": \"s3://old/data\"}"
+                .formatted(PolarisResponses.LOCATION)));
+
+    UnsupportedAssetTypeException refused =
+        assertThrows(
+            UnsupportedAssetTypeException.class,
+            () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, FOR_RECIPIENT));
+    assertTrue(refused.getMessage().contains("write.folder-storage.path"), refused.getMessage());
+  }
+
+  @Test
   void refusesATableWhoseCurrentMetadataIsOutsideItsLocation() {
     polaris.on(
         "GET",
@@ -275,6 +321,11 @@ class PolarisCatalogConnectorTest {
             UnsupportedAssetTypeException.class,
             () -> connector.resolveAsset(ASSET, ResolveOptions.DEFAULT, FOR_RECIPIENT));
     assertTrue(refused.getMessage().contains("at its metadata-location"), refused.getMessage());
+    assertThrows(
+        UnsupportedAssetTypeException.class,
+        () ->
+            connector.getStorageCredentials(
+                request(PolarisResponses.TABLE_UUID, null), FOR_RECIPIENT));
   }
 
   @Test
@@ -352,6 +403,15 @@ class PolarisCatalogConnectorTest {
     assertEquals(
         "storage location 's3://bucket/sales/other' is not part of table '" + TABLE + "'",
         refused.getMessage());
+    // A location that only starts with the table's, or contains it, isn't the table's.
+    for (String outside : List.of(PolarisResponses.LOCATION + "-old", "s3://bucket/sales")) {
+      assertThrows(
+          CatalogException.class,
+          () ->
+              connector.getStorageCredentials(
+                  request(PolarisResponses.TABLE_UUID, outside), FOR_RECIPIENT),
+          outside);
+    }
   }
 
   @Test
