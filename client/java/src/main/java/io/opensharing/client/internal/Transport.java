@@ -27,6 +27,8 @@ import org.apache.http.NoHttpResponseException;
 import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.client.methods.HttpGet;
+import org.apache.http.client.methods.HttpPost;
+import org.apache.http.client.methods.HttpRequestBase;
 import org.apache.http.client.utils.URIBuilder;
 import org.apache.http.client.utils.URLEncodedUtils;
 import org.apache.http.conn.ConnectTimeoutException;
@@ -88,8 +90,22 @@ public final class Transport implements AutoCloseable {
   }
 
   public <T> T get(List<String> segments, Map<String, String> query, Function<JsonNode, T> decode) {
+    return request(false, segments, query, decode);
+  }
+
+  public <T> T post(List<String> segments, Function<JsonNode, T> decode) {
+    return request(true, segments, Map.of(), decode);
+  }
+
+  private <T> T request(
+      boolean post,
+      List<String> segments,
+      Map<String, String> query,
+      Function<JsonNode, T> decode) {
     String path =
-        segments.stream().map(Transport::encodePathSegment).collect(Collectors.joining("/", "/", ""));
+        segments.stream()
+            .map(Transport::encodePathSegment)
+            .collect(Collectors.joining("/", "/", ""));
     URIBuilder parameters = new URIBuilder();
     query.forEach(parameters::addParameter);
     String suffix =
@@ -106,7 +122,7 @@ public final class Transport implements AutoCloseable {
         throw new OpenSharingException(
             "CLIENT_ERROR", "Failed to construct OpenSharing HTTP request.");
       }
-      HttpGet request = new HttpGet(uri);
+      HttpRequestBase request = post ? new HttpPost(uri) : new HttpGet(uri);
       request.setHeader("Authorization", authorization);
       request.setConfig(
           RequestConfig.custom()

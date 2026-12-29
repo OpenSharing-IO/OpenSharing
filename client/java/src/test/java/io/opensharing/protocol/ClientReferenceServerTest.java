@@ -547,6 +547,77 @@ class ClientReferenceServerTest {
     return StreamSupport.stream(data.spliterator(), false).map(JsonNode::asText).toList();
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"landing", "orders"})
+  void discoversVolumeAndObtainsScopedCredentials(String name, ReferenceServer server)
+      throws Exception {
+    addDiscoveryAssets(server, AssetType.VOLUME);
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var listed =
+          (Volume)
+              client
+                  .listAssets(
+                      AssetType.VOLUME, shares.get(0).name(), "raw", PageRequest.builder().build())
+                  .items()
+                  .stream()
+                  .filter(asset -> asset.name().equals(name))
+                  .findFirst()
+                  .orElseThrow();
+      var volume = client.volume(listed);
+      var credentials = volume.generateTemporaryVolumeCredentials();
+      assertEquals(listed.storageLocation(), credentials.location());
+      assertNotNull(credentials.awsTempCredentials());
+      assertFalse(credentials.awsTempCredentials().accessKeyId().isBlank());
+      assertFalse(credentials.awsTempCredentials().secretAccessKey().isBlank());
+      assertFalse(credentials.awsTempCredentials().sessionToken().isBlank());
+      assertNull(credentials.awsTempCredentials().s3Endpoint());
+      assertNull(credentials.awsTempCredentials().s3Region());
+      assertNull(credentials.awsTempCredentials().s3PathStyleAccess());
+      assertNull(credentials.azureUserDelegationSas());
+      assertNull(credentials.gcpOauthToken());
+      assertNull(credentials.r2Credentials());
+      assertTrue(credentials.expirationTime() > System.currentTimeMillis());
+      assertNotEquals(
+          credentials.awsTempCredentials(),
+          volume.generateTemporaryVolumeCredentials().awsTempCredentials());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"missing", "ungranted", "wrong_type"})
+  void volumeCredentialsPreserveNotFoundErrors(String scenario, ReferenceServer server)
+      throws Exception {
+    addDiscoveryAssets(server, AssetType.VOLUME);
+    String share = scenario.equals("ungranted") ? hiddenShare : shares.get(0).name();
+    String name = scenario.equals("wrong_type") ? "trips" : "missing";
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var volume = client.volume(new Volume(name, share, "raw", "s3://unused/", null, null));
+      var error =
+          assertThrows(OpenSharingException.class, volume::generateTemporaryVolumeCredentials);
+      assertServerError(error, 404, "RESOURCE_DOES_NOT_EXIST");
+      assertEquals(
+          scenario.equals("ungranted")
+              ? "share '" + share + "' does not exist"
+              : "volume 'raw." + name + "' does not exist in share '" + share + "'",
+          error.getMessage());
+    }
+  }
+
+  @Test
+  void volumeCredentialsPreserveInvalidBearerError(ReferenceServer server) throws Exception {
+    addDiscoveryAssets(server, AssetType.VOLUME);
+    profile.put("bearerToken", "INVALID_TEST_TOKEN");
+    Files.writeString(profilePath, profile.toString());
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var volume =
+          client.volume(new Volume("landing", shares.get(0).name(), "raw", "unused", null, null));
+      var error =
+          assertThrows(OpenSharingException.class, volume::generateTemporaryVolumeCredentials);
+      assertServerError(error, 401, "UNAUTHENTICATED");
+      assertFalse(error.getMessage().contains("INVALID_TEST_TOKEN"));
+    }
+  }
+
   private static void assertServerError(OpenSharingException error, int status, String serverCode) {
     assertEquals("SERVER_ERROR", error.getCode());
     assertNull(error.getField());

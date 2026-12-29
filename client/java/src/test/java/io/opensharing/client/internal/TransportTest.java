@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import io.opensharing.client.ClientOptions;
@@ -73,8 +74,15 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class TransportTest {
   @ParameterizedTest
-  @ValueSource(strings = {"retry", "expired_before", "expired_during"})
-  void authenticationRunsPerAttemptBetweenExpirationChecks(String phase) {
+  @CsvSource({
+    "GET,retry",
+    "GET,expired_before",
+    "GET,expired_during",
+    "POST,retry",
+    "POST,expired_before",
+    "POST,expired_during"
+  })
+  void authenticationRunsPerAttemptBetweenExpirationChecks(String method, String phase) {
     Instant expiry = Instant.parse("2030-01-01T00:00:00Z");
     AtomicReference<Instant> now =
         new AtomicReference<>(phase.equals("expired_before") ? expiry : expiry.minusSeconds(1));
@@ -99,16 +107,18 @@ class TransportTest {
               return "Bearer TEST_ONLY_TOKEN_" + calls.incrementAndGet();
             })) {
       assertEquals(0, calls.get());
+      Supplier<JsonNode> send =
+          () ->
+              method.equals("POST")
+                  ? transport.post(List.of("credentials"), value -> value)
+                  : transport.get(List.of("shares"), Map.of(), value -> value);
       if (phase.equals("retry")) {
-        assertEquals("{}", transport.get(List.of("shares"), Map.of(), value -> value).toString());
+        assertEquals("{}", send.get().toString());
         assertEquals(2, calls.get());
         assertEquals(List.of("Bearer TEST_ONLY_TOKEN_1", "Bearer TEST_ONLY_TOKEN_2"), sent);
         assertEquals(List.of(1), waits);
       } else {
-        OpenSharingException error =
-            assertThrows(
-                OpenSharingException.class,
-                () -> transport.get(List.of("shares"), Map.of(), value -> value));
+        OpenSharingException error = assertThrows(OpenSharingException.class, send::get);
         assertEquals("PROFILE_TOKEN_EXPIRED", error.getCode());
         assertEquals(phase.equals("expired_before") ? 0 : 1, calls.get());
         assertEquals(List.of(), sent);
