@@ -15,7 +15,6 @@ from opensharing import (
     Schema,
     Share,
 )
-from opensharing._internal.transport import Transport
 
 
 def response(data, status=200):
@@ -25,25 +24,6 @@ def response(data, status=200):
     result._content_consumed = True
     result.close = Mock(wraps=result.close)
     return result
-
-
-@pytest.fixture
-def configured_client(shared_fixtures, monkeypatch):
-    path = shared_fixtures / "profiles/basic.json"
-    session = requests.Session()
-    real_close = session.close
-    session.send = Mock(return_value=response({"items": []}))
-    session.close = Mock(wraps=real_close)
-    factory = Mock(return_value=session)
-    monkeypatch.setattr(
-        "opensharing._internal.rest_client.Transport",
-        lambda profile, options: Transport(profile, options, session_factory=factory),
-    )
-    client = OpenSharingClient.from_profile(path)
-    try:
-        yield client, session, factory
-    finally:
-        real_close()
 
 
 def test_creation_allocates_http_without_sending_and_unused_close_releases_it(

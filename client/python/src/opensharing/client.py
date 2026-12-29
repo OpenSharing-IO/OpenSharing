@@ -3,7 +3,7 @@ from os import PathLike
 from types import TracebackType
 
 from .errors import OpenSharingError
-from .models import Page, PageRequest, Schema, Share
+from .models import Asset, AssetType, Page, PageRequest, Schema, Share
 from .options import ClientOptions
 
 
@@ -35,6 +35,24 @@ class OpenSharingClient(ABC):
 
         Follow next_page_token even when items is empty.
         """
+
+    @abstractmethod
+    def list_assets(
+        self, asset_type: AssetType, share: str, schema: str, page_request: PageRequest
+    ) -> Page[Asset]:
+        """Return one page of the selected asset type in a share schema."""
+
+    @abstractmethod
+    def list_all_assets(
+        self, asset_type: AssetType, share: str, page_request: PageRequest
+    ) -> Page[Asset]:
+        """Return one page across the share's schemas."""
+
+    @abstractmethod
+    def get_asset(
+        self, asset_type: AssetType, share: str, schema: str, name: str
+    ) -> Asset:
+        """Return one asset's metadata from its type's endpoint."""
 
     @abstractmethod
     def close(self) -> None:

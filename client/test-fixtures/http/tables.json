@@ -1,0 +1,43 @@
+{
+  "items": [
+    {
+      "name": "orders",
+      "share": "Sales",
+      "schema": " raw ",
+      "shareId": "share-id",
+      "id": "table-id",
+      "location": "s3://bucket/root/",
+      "auxiliaryLocations": [
+        "s3://bucket/extra/"
+      ],
+      "accessModes": [
+        "url",
+        "dir",
+        "future-mode"
+      ],
+      "format": [
+        "delta",
+        "iceberg",
+        "future-format"
+      ],
+      "unknown": {
+        "ignored": true
+      }
+    },
+    {
+      "name": "legacy",
+      "share": "sales",
+      "schema": "raw"
+    },
+    {
+      "name": "empty",
+      "share": "sales",
+      "schema": "raw",
+      "format": [],
+      "accessModes": null,
+      "auxiliaryLocations": []
+    }
+  ],
+  "nextPageToken": "a+b /?&=",
+  "unknown": true
+}

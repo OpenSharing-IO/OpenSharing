@@ -2,7 +2,7 @@ from collections.abc import Callable
 from typing import TypeVar
 
 from ..errors import OpenSharingError
-from ..models import Page, Schema, Share
+from ..models import Asset, AssetType, Page, Schema, Share, Table, Volume
 
 T = TypeVar("T")
 
@@ -77,3 +77,47 @@ def decode_shares(data: object) -> Page[Share]:
 
 def decode_schemas(data: object) -> Page[Schema]:
     return _page(data, _schema)
+
+
+def _strings(data: dict, field: str) -> tuple[str, ...] | None:
+    value = data.get(field)
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise _invalid()
+    return tuple(value)
+
+
+def decode_asset(asset_type: AssetType, data: object) -> Asset:
+    if not isinstance(data, dict):
+        raise _invalid()
+    name = _required_string(data, "name")
+    share = _required_string(data, "share")
+    schema = _required_string(data, "schema")
+    share_id, asset_id = _string(data, "shareId"), _string(data, "id")
+    if asset_type is AssetType.TABLE:
+        return Table(
+            name,
+            share,
+            schema,
+            share_id,
+            asset_id,
+            _string(data, "location"),
+            _strings(data, "auxiliaryLocations"),
+            _strings(data, "accessModes"),
+            _strings(data, "format"),
+        )
+    if asset_type is AssetType.VOLUME:
+        return Volume(
+            name,
+            share,
+            schema,
+            _required_string(data, "storageLocation"),
+            share_id,
+            asset_id,
+        )
+    raise AssertionError("AssetType decoder is not implemented.")
+
+
+def decode_assets(asset_type: AssetType, data: object) -> Page[Asset]:
+    return _page(data, lambda item: decode_asset(asset_type, item))

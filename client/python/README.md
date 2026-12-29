@@ -1,7 +1,8 @@
 # OpenSharing Python client
 
 Python 3.10+. Import public types from `opensharing`.
-Supports profile-based initialization, share lookup, one-page share/schema listing, and close for issue [#253].
+Supports profile-based initialization, share lookup, one-page discovery of shares,
+schemas, tables, and volumes, and close for issue [#253].
 Subclass the public `OpenSharingClient` abstract base class to supply a test double;
 `from_profile` creates the internal REST implementation.
 This API is unreleased. Independent implementations must implement new abstract
@@ -23,6 +24,14 @@ schemas. Each `Schema` contains its `name` and containing `share`. List calls
 return one page; a continuation token may accompany an empty page.
 Missing or inaccessible shares raise `OpenSharingError` with the server's
 status and error code.
+
+Discover tables or volumes with `list_assets(AssetType.TABLE, "sales", "raw", page_request)`
+or `list_all_assets(AssetType.VOLUME, "sales", page_request)`. Both return one
+`Page[Asset]`; list-all spans schemas without collecting subsequent pages.
+`get_asset(asset_type, share, schema, name)` returns a `Table` or `Volume` directly.
+Table metadata preserves formats, access modes, locations, and identifiers;
+Volume includes its storage location. Omitted optional fields remain None.
+These operations retrieve metadata; credential vending and storage reads are separate.
 
 Initialization validates the local profile and creates a reusable HTTP session without connecting.
 Concurrent requests share a Requests Session and rely on Requests/urllib3 connection

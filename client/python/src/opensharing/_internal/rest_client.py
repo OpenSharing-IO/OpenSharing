@@ -1,10 +1,16 @@
 from os import PathLike
 
 from ..client import OpenSharingClient
-from ..models import Page, PageRequest, Schema, Share
+from ..models import Asset, AssetType, Page, PageRequest, Schema, Share
 from ..options import ClientOptions
 from .profile_loader import load_profile
-from .discovery import decode_share, decode_shares, decode_schemas
+from .discovery import (
+    decode_asset,
+    decode_assets,
+    decode_share,
+    decode_shares,
+    decode_schemas,
+)
 from .transport import Transport
 
 
@@ -29,15 +35,56 @@ class _RestOpenSharingClient(OpenSharingClient):
         return self._transport.get(["shares"], query, decode_shares)
 
     def get_share(self, share: str) -> Share:
-        _validate_share(share)
+        _validate_name(share, "share")
         self._require_open()
         return self._transport.get(["shares", share], {}, decode_share)
 
     def list_schemas(self, share: str, page_request: PageRequest) -> Page[Schema]:
-        _validate_share(share)
+        _validate_name(share, "share")
         query = _page_query(page_request)
         self._require_open()
         return self._transport.get(["shares", share, "schemas"], query, decode_schemas)
+
+    def list_assets(
+        self, asset_type: AssetType, share: str, schema: str, page_request: PageRequest
+    ) -> Page[Asset]:
+        collection = _asset_collection(asset_type)
+        _validate_name(share, "share")
+        _validate_name(schema, "schema")
+        query = _page_query(page_request)
+        self._require_open()
+        return self._transport.get(
+            ["shares", share, "schemas", schema, collection],
+            query,
+            lambda data: decode_assets(asset_type, data),
+        )
+
+    def list_all_assets(
+        self, asset_type: AssetType, share: str, page_request: PageRequest
+    ) -> Page[Asset]:
+        collection = _asset_collection(asset_type)
+        _validate_name(share, "share")
+        query = _page_query(page_request)
+        self._require_open()
+        return self._transport.get(
+            ["shares", share, "all-" + collection],
+            query,
+            lambda data: decode_assets(asset_type, data),
+        )
+
+    def get_asset(
+        self, asset_type: AssetType, share: str, schema: str, name: str
+    ) -> Asset:
+        collection = _asset_collection(asset_type)
+        _validate_name(share, "share")
+        _validate_name(schema, "schema")
+        _validate_name(name, "name")
+        self._require_open()
+        return self._transport.get(
+            ["shares", share, "schemas", schema, collection, name],
+            {},
+            lambda data: decode_asset(asset_type, data),
+        )
 
     def _require_open(self) -> None:
         if self._closed:
@@ -48,11 +95,17 @@ class _RestOpenSharingClient(OpenSharingClient):
         self._transport.close()
 
 
-def _validate_share(share: str) -> None:
-    if not isinstance(share, str):
-        raise TypeError("share must be a string.")
-    if share in ("", ".", ".."):
-        raise ValueError("share must not be empty, '.' or '..'.")
+def _asset_collection(asset_type: AssetType) -> str:
+    if not isinstance(asset_type, AssetType):
+        raise TypeError("asset_type must be an AssetType member.")
+    return {AssetType.TABLE: "tables", AssetType.VOLUME: "volumes"}[asset_type]
+
+
+def _validate_name(value: str, argument: str) -> None:
+    if not isinstance(value, str):
+        raise TypeError(f"{argument} must be a string.")
+    if value in ("", ".", ".."):
+        raise ValueError(f"{argument} must not be empty, '.' or '..'.")
 
 
 def _page_query(page_request: PageRequest) -> dict[str, str | int]:

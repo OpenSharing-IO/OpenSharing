@@ -1,4 +1,14 @@
-from opensharing import OpenSharingClient, Page, PageRequest, Schema, Share
+from opensharing import (
+    Asset,
+    AssetType,
+    OpenSharingClient,
+    Page,
+    PageRequest,
+    Schema,
+    Share,
+    Table,
+    Volume,
+)
 
 
 class FakeClient(OpenSharingClient):
@@ -14,6 +24,23 @@ class FakeClient(OpenSharingClient):
     def list_schemas(self, share: str, page_request: PageRequest) -> Page[Schema]:
         return Page((Schema("raw", share),))
 
+    def get_asset(
+        self, asset_type: AssetType, share: str, schema: str, name: str
+    ) -> Asset:
+        if asset_type is AssetType.TABLE:
+            return Table(name, share, schema)
+        return Volume(name, share, schema, "file:///tmp/shared")
+
+    def list_assets(
+        self, asset_type: AssetType, share: str, schema: str, page_request: PageRequest
+    ) -> Page[Asset]:
+        return Page((self.get_asset(asset_type, share, schema, "orders"),))
+
+    def list_all_assets(
+        self, asset_type: AssetType, share: str, page_request: PageRequest
+    ) -> Page[Asset]:
+        return self.list_assets(asset_type, share, "raw", page_request)
+
     def close(self) -> None:
         self.closed = True
 
@@ -23,6 +50,19 @@ def share_names(client: OpenSharingClient) -> tuple[str, ...]:
         share = client.get_share("shared")
         assert client.list_schemas(share.name, PageRequest()) == Page(
             (Schema("raw", "shared"),)
+        )
+        assert isinstance(
+            client.get_asset(AssetType.TABLE, "shared", "raw", "orders"), Table
+        )
+        assert isinstance(
+            client.list_assets(AssetType.VOLUME, "shared", "raw", PageRequest()).items[
+                0
+            ],
+            Volume,
+        )
+        assert (
+            len(client.list_all_assets(AssetType.TABLE, "shared", PageRequest()).items)
+            == 1
         )
         return tuple(share.name for share in client.list_shares(PageRequest()).items)
 
