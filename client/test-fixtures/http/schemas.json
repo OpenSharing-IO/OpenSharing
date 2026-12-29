@@ -1,0 +1,8 @@
+{
+  "items": [
+    {"name": " raw Δ ", "share": " Sales ", "futureField": {"enabled": true}},
+    {"name": "public", "share": "sales"}
+  ],
+  "nextPageToken": "a+b /?&=",
+  "futureField": null
+}

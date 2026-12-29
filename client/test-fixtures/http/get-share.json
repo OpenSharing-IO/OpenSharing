@@ -1,0 +1,11 @@
+{
+  "share": {
+    "name": "sales",
+    "id": "opaque-id",
+    "displayName": "Sales Δ",
+    "comment": "Shared data",
+    "properties": {"team": "research", "region": "EU"},
+    "futureField": null
+  },
+  "futureField": {"enabled": true}
+}

@@ -1,7 +1,7 @@
 # OpenSharing Java client
 
 Java 17, Maven 3.9+. Public types are in `io.opensharing.client`.
-Supports profile-based initialization, one-page share discovery, and close for issue [#253].
+Supports profile-based initialization, share lookup, one-page share/schema listing, and close for issue [#253].
 Implement the public `OpenSharingClient` interface to supply a test double;
 `fromProfile` creates the REST implementation.
 This API is unreleased. Independent implementations must implement new abstract
@@ -17,6 +17,13 @@ try (var client = OpenSharingClient.fromProfile(Path.of("recipient.share"))) {
 ```
 
 Pass `page.nextPageToken()` in the next `PageRequest` to continue pagination.
+Use `client.getShare("sales")` to fetch a share's metadata directly and
+`client.listSchemas("sales", PageRequest.builder().maxResults(100).build())`
+to list its exposed schemas. Each `Schema` contains its `name` and containing
+`share`. List calls return one page; a continuation token may accompany an empty page.
+Missing or inaccessible shares raise `OpenSharingException` with the server's
+status and error code.
+
 Initialization validates the local profile and creates a reusable HTTP client without connecting.
 Requests may run concurrently. Finish all operations before calling `close()` or
 leaving try-with-resources; do not call `close()` concurrently.

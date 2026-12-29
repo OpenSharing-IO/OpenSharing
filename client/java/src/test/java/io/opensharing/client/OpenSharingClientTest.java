@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
+import org.apache.http.HttpEntityEnclosingRequest;
 import org.apache.http.client.methods.HttpRequestBase;
 import org.apache.http.client.utils.URIBuilder;
 import org.junit.jupiter.api.Test;
@@ -72,7 +73,10 @@ class OpenSharingClientTest {
   @ParameterizedTest
   @MethodSource("sharedSuccessFixtures")
   void onePageRequestRetainsMetadataAndOpaquePagination(
-      String fixture, Page<Share> expected, PageRequest pageRequest, Map<String, String> expectedQuery)
+      String fixture,
+      Page<Share> expected,
+      PageRequest pageRequest,
+      Map<String, String> expectedQuery)
       throws Exception {
     HttpClient http = new HttpClient();
     Response response =
@@ -131,6 +135,155 @@ class OpenSharingClientTest {
             Map.of()));
   }
 
+  @Test
+  void getShareUnwrapsCompleteMetadata() throws Exception {
+    HttpClient http = new HttpClient();
+    Response response = new Response(200, fixture("get-share.json"));
+    http.exchange = request -> response;
+    try (var client = client(http)) {
+      assertEquals(
+          new Share(
+              "sales",
+              "opaque-id",
+              "Sales Δ",
+              "Shared data",
+              Map.of("team", "research", "region", "EU")),
+          client.getShare("Sales"));
+      assertEquals(1, http.sends.get());
+      assertEquals(1, response.closes.get());
+    }
+  }
+
+  @Test
+  void getShareReusesOptionalNullHandling() throws Exception {
+    JsonNode share =
+        new ObjectMapper().readTree(fixture("optional-nulls.json")).get("items").get(0);
+    HttpClient http = new HttpClient();
+    http.exchange = request -> new Response(200, "{\"share\":" + share + "}");
+    try (var client = client(http)) {
+      assertEquals(new Share("public", null, null, null, null), client.getShare("public"));
+    }
+  }
+
+  @Test
+  void schemaPagePreservesBothFieldsAndContinuation() throws Exception {
+    HttpClient http = new HttpClient();
+    http.exchange = request -> new Response(200, fixture("schemas.json"));
+    try (var client = client(http)) {
+      assertEquals(
+          new Page<>(
+              List.of(new Schema(" raw Δ ", " Sales "), new Schema("public", "sales")), "a+b /?&="),
+          client.listSchemas("Sales", PageRequest.builder().build()));
+      assertEquals(1, http.sends.get());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("navigationPaths")
+  void navigationEncodesRawNamesAndUsesOneRequest(String name, String encoded, boolean schemas)
+      throws Exception {
+    HttpClient http = new HttpClient();
+    Response response = new Response(200, schemas ? "{}" : "{\"share\":{\"name\":\"returned\"}}");
+    http.exchange =
+        request -> {
+          var rawUri = ((HttpRequestBase) request).getURI();
+          var uri = new URIBuilder(rawUri);
+          assertEquals("GET", request.getRequestLine().getMethod());
+          assertEquals(
+              "/open-sharing/shares/" + encoded + (schemas ? "/schemas" : ""), rawUri.getRawPath());
+          assertFalse(request instanceof HttpEntityEnclosingRequest);
+          assertEquals(
+              "Bearer TEST_ONLY_TOKEN", request.getFirstHeader("Authorization").getValue());
+          var query = new java.util.HashMap<String, String>();
+          uri.getQueryParams().forEach(pair -> query.put(pair.getName(), pair.getValue()));
+          assertEquals(
+              schemas ? Map.of("maxResults", "0", "pageToken", "a+b /?&=") : Map.of(), query);
+          return response;
+        };
+    try (var client = client(http)) {
+      if (schemas) {
+        client.listSchemas(name, PageRequest.builder().maxResults(0).pageToken("a+b /?&=").build());
+      } else {
+        client.getShare(name);
+      }
+      assertEquals(1, http.sends.get());
+      assertEquals(1, response.closes.get());
+    }
+  }
+
+  private static Stream<Arguments> navigationPaths() throws Exception {
+    JsonNode fixture =
+        new ObjectMapper()
+            .readTree(
+                Files.readString(
+                    Path.of("..", "test-fixtures", "transport", "path-segments.json")));
+    String[] encoded = fixture.get("encodedPath").asText().substring(1).split("/");
+    var cases = new ArrayList<Arguments>();
+    for (int i = 0; i < encoded.length; i++) {
+      for (boolean schemas : List.of(false, true)) {
+        cases.add(Arguments.of(fixture.get("segments").get(i).asText(), encoded[i], schemas));
+      }
+    }
+    return cases.stream();
+  }
+
+  @Test
+  void navigationRejectsInvalidNamesBeforeDispatchOrClosedCheck() {
+    HttpClient http = new HttpClient();
+    OpenSharingClient client = client(http);
+    for (boolean closed : List.of(false, true)) {
+      if (closed) client.close();
+      assertThrows(NullPointerException.class, () -> client.getShare(null));
+      assertThrows(NullPointerException.class, () -> client.listSchemas(null, null));
+      for (String name : List.of("", ".", "..")) {
+        assertThrows(IllegalArgumentException.class, () -> client.getShare(name));
+        assertThrows(IllegalArgumentException.class, () -> client.listSchemas(name, null));
+      }
+    }
+    assertThrows(IllegalStateException.class, () -> client.getShare("sales"));
+    assertThrows(
+        IllegalStateException.class,
+        () -> client.listSchemas("sales", PageRequest.builder().build()));
+    assertEquals(0, http.sends.get());
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidNavigationResponses")
+  void malformedNavigationResponsesAreNotRetried(String operation, String body) {
+    HttpClient http = new HttpClient();
+    Response response = new Response(200, body);
+    http.exchange = request -> response;
+    try (var client = client(http)) {
+      OpenSharingException error =
+          assertThrows(OpenSharingException.class, () -> navigation(client, operation));
+      assertEquals("INVALID_RESPONSE", error.getCode());
+      assertEquals(200, error.getHttpStatus());
+      assertNull(error.getCause());
+      assertFalse(error.toString().contains("TEST_ONLY_TOKEN"));
+      assertEquals(1, http.sends.get());
+      assertEquals(1, response.closes.get());
+    }
+  }
+
+  private static Stream<Arguments> invalidNavigationResponses() throws Exception {
+    var cases = new ArrayList<Arguments>();
+    var fixtures = new ObjectMapper().readTree(fixture("invalid-navigation-responses.json"));
+    for (String operation : List.of("getShare", "listSchemas")) {
+      fixtures.get(operation).forEach(body -> cases.add(Arguments.of(operation, body.toString())));
+    }
+    return cases.stream();
+  }
+
+  private static Object navigation(OpenSharingClient client, String operation) {
+    return operation.equals("getShare")
+        ? client.getShare("Sales")
+        : client.listSchemas("Sales", PageRequest.builder().build());
+  }
+
+  private static String fixture(String name) throws java.io.IOException {
+    return Files.readString(Path.of("..", "test-fixtures", "http", name));
+  }
+
   @ParameterizedTest
   @CsvSource(
       value = {
@@ -148,8 +301,11 @@ class OpenSharingClientTest {
     try (OpenSharingClient client = client(http)) {
       assertEquals(
           new Page<Share>(List.of(), token), client.listShares(PageRequest.builder().build()));
-      assertEquals(1, http.sends.get());
-      assertEquals(1, response.closes.get());
+      assertEquals(
+          new Page<Schema>(List.of(), token),
+          client.listSchemas("sales", PageRequest.builder().build()));
+      assertEquals(2, http.sends.get());
+      assertEquals(2, response.closes.get());
     }
   }
 
@@ -165,6 +321,10 @@ class OpenSharingClientTest {
               IllegalArgumentException.class,
               () -> client.listShares(PageRequest.builder().maxResults(-1).build()));
       assertTrue(size.getMessage().contains("maxResults"));
+      assertThrows(NullPointerException.class, () -> client.listSchemas("sales", null));
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> client.listSchemas("sales", PageRequest.builder().maxResults(-1).build()));
       assertEquals(0, http.sends.get());
     }
   }

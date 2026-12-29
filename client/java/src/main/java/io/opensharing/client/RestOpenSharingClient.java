@@ -1,7 +1,7 @@
 package io.opensharing.client;
 
+import io.opensharing.client.internal.DiscoveryResponses;
 import io.opensharing.client.internal.ProfileLoader;
-import io.opensharing.client.internal.ShareResponses;
 import io.opensharing.client.internal.Transport;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -25,6 +25,34 @@ final class RestOpenSharingClient implements OpenSharingClient {
 
   @Override
   public Page<Share> listShares(PageRequest pageRequest) {
+    Map<String, String> query = pageQuery(pageRequest);
+    requireOpen();
+    return transport.get(List.of("shares"), query, DiscoveryResponses::shares);
+  }
+
+  @Override
+  public Share getShare(String share) {
+    validateShare(share);
+    requireOpen();
+    return transport.get(List.of("shares", share), Map.of(), DiscoveryResponses::share);
+  }
+
+  @Override
+  public Page<Schema> listSchemas(String share, PageRequest pageRequest) {
+    validateShare(share);
+    Map<String, String> query = pageQuery(pageRequest);
+    requireOpen();
+    return transport.get(List.of("shares", share, "schemas"), query, DiscoveryResponses::schemas);
+  }
+
+  private static void validateShare(String share) {
+    Objects.requireNonNull(share, "share must not be null.");
+    if (share.isEmpty() || share.equals(".") || share.equals("..")) {
+      throw new IllegalArgumentException("share must not be empty, '.' or '..'.");
+    }
+  }
+
+  private static Map<String, String> pageQuery(PageRequest pageRequest) {
     Objects.requireNonNull(pageRequest, "pageRequest must not be null.");
     Integer size = pageRequest.maxResults();
     if (size != null && size < 0) {
@@ -35,8 +63,11 @@ final class RestOpenSharingClient implements OpenSharingClient {
     if (pageRequest.pageToken() != null && !pageRequest.pageToken().isEmpty()) {
       query.put("pageToken", pageRequest.pageToken());
     }
+    return query;
+  }
+
+  private void requireOpen() {
     if (closed) throw new IllegalStateException("OpenSharing client is closed.");
-    return transport.get(List.of("shares"), query, ShareResponses::decode);
   }
 
   @Override

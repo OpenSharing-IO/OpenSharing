@@ -6,12 +6,14 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opensharing.client.OpenSharingClient;
 import io.opensharing.client.OpenSharingException;
 import io.opensharing.client.PageRequest;
+import io.opensharing.client.Schema;
 import io.opensharing.client.Share;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +31,7 @@ class ClientReferenceServerTest {
   private Path profilePath;
   private ObjectNode profile;
   private List<Share> shares;
+  private String hiddenShare;
 
   @BeforeEach
   void createSharedAssets(ReferenceServer server) throws Exception {
@@ -52,6 +55,7 @@ class ClientReferenceServerTest {
               Map.of("team", "research", "region", "EU")));
     }
     shares = List.copyOf(createdShares.subList(0, 2));
+    hiddenShare = createdShares.get(2).name();
     String recipientName = prefix + "-recipient";
     var recipient =
         server.request(
@@ -174,6 +178,139 @@ class ClientReferenceServerTest {
     try (var client = OpenSharingClient.fromProfile(profilePath)) {
       assertEquals(shares, client.listShares(PageRequest.builder().build()).items());
     }
+  }
+
+  @Test
+  void getsCompleteShareMetadataWithCaseInsensitiveLookup() {
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      assertEquals(shares.get(0), client.getShare(shares.get(0).name().toUpperCase(Locale.ROOT)));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void getSharePreservesMissingAndUngrantErrors(boolean missing) {
+    String name = hiddenShare + (missing ? "-missing" : "");
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var error = assertThrows(OpenSharingException.class, () -> client.getShare(name));
+      assertServerError(error, 404, "RESOURCE_DOES_NOT_EXIST");
+      assertEquals("share '" + name + "' does not exist", error.getMessage());
+    }
+  }
+
+  @Test
+  void listsDistinctExposedSchemaAliases(ReferenceServer server) throws Exception {
+    var expected = addSchemaObjects(server);
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var page =
+          client.listSchemas(
+              shares.get(0).name().toUpperCase(Locale.ROOT), PageRequest.builder().build());
+      assertEquals(expected, page.items());
+      assertNull(page.nextPageToken());
+    }
+  }
+
+  @Test
+  void paginatesSchemas(ReferenceServer server) throws Exception {
+    var expected = addSchemaObjects(server);
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var first =
+          client.listSchemas(shares.get(0).name(), PageRequest.builder().maxResults(1).build());
+      assertEquals(List.of(expected.get(0)), first.items());
+      assertNotNull(first.nextPageToken());
+      var second =
+          client.listSchemas(
+              shares.get(0).name(),
+              PageRequest.builder().maxResults(1).pageToken(first.nextPageToken()).build());
+      assertEquals(List.of(expected.get(1)), second.items());
+      assertNull(second.nextPageToken());
+    }
+  }
+
+  @Test
+  void zeroSchemaPageSizeRetainsContinuation(ReferenceServer server) throws Exception {
+    var expected = addSchemaObjects(server);
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var empty =
+          client.listSchemas(shares.get(0).name(), PageRequest.builder().maxResults(0).build());
+      assertTrue(empty.items().isEmpty());
+      assertNotNull(empty.nextPageToken());
+      var resumed =
+          client.listSchemas(
+              shares.get(0).name(), PageRequest.builder().pageToken(empty.nextPageToken()).build());
+      assertEquals(expected, resumed.items());
+      assertNull(resumed.nextPageToken());
+    }
+  }
+
+  @Test
+  void listsNoSchemasInAnEmptyGrantedShare() {
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var page = client.listSchemas(shares.get(1).name(), PageRequest.builder().build());
+      assertTrue(page.items().isEmpty());
+      assertNull(page.nextPageToken());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void listSchemasPreservesMissingAndUngrantErrors(boolean missing) {
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var error =
+          assertThrows(
+              OpenSharingException.class,
+              () ->
+                  client.listSchemas(
+                      hiddenShare + (missing ? "-missing" : ""), PageRequest.builder().build()));
+      assertServerError(error, 404, "RESOURCE_DOES_NOT_EXIST");
+    }
+  }
+
+  @Test
+  void listSchemasPreservesInvalidTokenError() {
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var error =
+          assertThrows(
+              OpenSharingException.class,
+              () ->
+                  client.listSchemas(
+                      shares.get(0).name(),
+                      PageRequest.builder().pageToken("not-a-token").build()));
+      assertServerError(error, 400, "INVALID_PARAMETER_VALUE");
+    }
+  }
+
+  @Test
+  void navigationPreservesInvalidBearerError() throws Exception {
+    profile.put("bearerToken", "INVALID_TEST_TOKEN");
+    Files.writeString(profilePath, profile.toString());
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var shareError =
+          assertThrows(OpenSharingException.class, () -> client.getShare(shares.get(0).name()));
+      assertServerError(shareError, 401, "UNAUTHENTICATED");
+      var schemaError =
+          assertThrows(
+              OpenSharingException.class,
+              () -> client.listSchemas(shares.get(0).name(), PageRequest.builder().build()));
+      assertServerError(schemaError, 401, "UNAUTHENTICATED");
+    }
+  }
+
+  private List<Schema> addSchemaObjects(ReferenceServer server) throws Exception {
+    String name = shares.get(0).name();
+    server.request(
+        "PATCH",
+        PROVIDER + "/shares/" + name,
+        ALICE,
+        """
+        {"updates":[
+          {"action":"ADD","dataObject":{"name":"main.sales.table1","type":"TABLE","sharedAs":"alpha.one"}},
+          {"action":"ADD","dataObject":{"name":"main.sales.orders","type":"TABLE","sharedAs":"alpha.two"}},
+          {"action":"ADD","dataObject":{"name":"main.hr.salaries","type":"TABLE","sharedAs":"beta.one"}}
+        ]}
+        """,
+        200);
+    return List.of(new Schema("alpha", name), new Schema("beta", name));
   }
 
   private static void assertServerError(OpenSharingException error, int status, String serverCode) {
