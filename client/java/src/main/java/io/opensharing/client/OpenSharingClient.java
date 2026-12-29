@@ -26,6 +26,12 @@ public interface OpenSharingClient extends AutoCloseable {
    */
   Page<Schema> listSchemas(String share, PageRequest pageRequest);
 
+  Page<Asset> listAssets(AssetType type, String share, String schema, PageRequest pageRequest);
+
+  Page<Asset> listAllAssets(AssetType type, String share, PageRequest pageRequest);
+
+  Asset getAsset(AssetType type, String share, String schema, String name);
+
   /** Call after all operations finish; do not overlap calls to close. */
   @Override
   void close();

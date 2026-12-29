@@ -1,7 +1,8 @@
 # OpenSharing Java client
 
 Java 17, Maven 3.9+. Public types are in `io.opensharing.client`.
-Supports profile-based initialization, share lookup, one-page share/schema listing, and close for issue [#253].
+Supports profile-based initialization, share lookup, one-page discovery of shares,
+schemas, tables, and volumes, and close for issue [#253].
 Implement the public `OpenSharingClient` interface to supply a test double;
 `fromProfile` creates the REST implementation.
 This API is unreleased. Independent implementations must implement new abstract
@@ -23,6 +24,14 @@ to list its exposed schemas. Each `Schema` contains its `name` and containing
 `share`. List calls return one page; a continuation token may accompany an empty page.
 Missing or inaccessible shares raise `OpenSharingException` with the server's
 status and error code.
+
+Discover tables or volumes with `listAssets(AssetType.TABLE, "sales", "raw", pageRequest)`
+or `listAllAssets(AssetType.VOLUME, "sales", pageRequest)`. Both return one
+`Page<Asset>`; list-all spans schemas without collecting subsequent pages.
+`getAsset(type, share, schema, name)` returns a `Table` or `Volume` directly.
+Table metadata preserves formats, access modes, locations, and identifiers;
+Volume includes its storage location. Omitted optional fields remain null.
+These operations retrieve metadata; credential vending and storage reads are separate.
 
 Initialization validates the local profile and creates a reusable HTTP client without connecting.
 Requests may run concurrently. Finish all operations before calling `close()` or

@@ -21,10 +21,14 @@ when testing an installed Python wheel. The files are not SDK package data.
 | `http/optional-nulls.json` | Return the share; optional null metadata and continuation token are absent. |
 | `http/get-share.json` | Unwrap `share`; preserve all known metadata and properties, ignoring unknown fields. |
 | `http/schemas.json` | Preserve schema order, exact `name`/`share` strings, and the continuation token; ignore unknown fields. |
+| `http/tables.json` | Preserve optional table metadata, unknown format/access values, and absent versus empty arrays. |
+| `http/volumes.json` | Preserve required volume storage locations and optional identifiers. |
+| `http/invalid-asset-responses.json` | Reject each type's malformed asset, whether returned directly or as a list item. |
 | `http/invalid-navigation-responses.json` | Each operation's HTTP 200 bodies must fail with `INVALID_RESPONSE`: missing envelopes/fields, null required values, and wrong types. |
 | `http/invalid-share-responses.json` | Each entry is an HTTP 200 body that must fail with `INVALID_RESPONSE`: malformed shapes, required nulls, and wrong types without coercion. |
 | `http/forbidden.json` | HTTP 403: SDK `SERVER_ERROR`, server `PERMISSION_DENIED`, message `Access denied`. |
 | `http/unfamiliar-error.json` | HTTP 403: retain the unfamiliar error code and message; ignore extra fields. |
 | `transport/path-segments.json` | Append raw segments using UTF-8 percent encoding; only RFC 3986 unreserved characters stay literal. Preserve literal percent sequences as data. |
+| `integration/assets.json` | Shared provider setup and expected catalog metadata for typed discovery, same-name assets, cross-schema pages, and Iceberg tables. |
 
 These examples cover the listed behaviors, not a complete acceptance suite.

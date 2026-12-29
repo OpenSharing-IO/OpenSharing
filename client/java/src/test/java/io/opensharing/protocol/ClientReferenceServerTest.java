@@ -2,12 +2,18 @@ package io.opensharing.protocol;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.opensharing.client.Asset;
+import io.opensharing.client.AssetType;
 import io.opensharing.client.OpenSharingClient;
 import io.opensharing.client.OpenSharingException;
 import io.opensharing.client.PageRequest;
 import io.opensharing.client.Schema;
 import io.opensharing.client.Share;
+import io.opensharing.client.Table;
+import io.opensharing.client.Volume;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,11 +22,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @ExtendWith(ReferenceServerExtension.class)
@@ -311,6 +322,229 @@ class ClientReferenceServerTest {
         """,
         200);
     return List.of(new Schema("alpha", name), new Schema("beta", name));
+  }
+
+  @ParameterizedTest
+  @EnumSource(AssetType.class)
+  void listsAssetsWithinTheRequestedSchemaAndType(AssetType type, ReferenceServer server)
+      throws Exception {
+    var expected =
+        addDiscoveryAssets(server, type).stream().filter(a -> a.schema().equals("raw")).toList();
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var page =
+          client.listAssets(
+              type,
+              shares.get(0).name().toUpperCase(Locale.ROOT),
+              "RAW",
+              PageRequest.builder().build());
+      assertEquals(expected, page.items());
+      assertNull(page.nextPageToken());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(AssetType.class)
+  void listsOnePageAcrossSchemasAndResumes(AssetType type, ReferenceServer server)
+      throws Exception {
+    var expected = addDiscoveryAssets(server, type);
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var first =
+          client.listAllAssets(
+              type, shares.get(0).name(), PageRequest.builder().maxResults(2).build());
+      assertEquals(expected.subList(0, 2), first.items());
+      assertNotNull(first.nextPageToken());
+      var second =
+          client.listAllAssets(
+              type,
+              shares.get(0).name(),
+              PageRequest.builder().pageToken(first.nextPageToken()).build());
+      assertEquals(expected.subList(2, expected.size()), second.items());
+      assertNull(second.nextPageToken());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(AssetType.class)
+  void zeroAssetPageSizeRetainsScopedAndShareContinuation(AssetType type, ReferenceServer server)
+      throws Exception {
+    var expected = addDiscoveryAssets(server, type);
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      for (boolean all : List.of(false, true)) {
+        var zero = PageRequest.builder().maxResults(0).build();
+        var first =
+            all
+                ? client.listAllAssets(type, shares.get(0).name(), zero)
+                : client.listAssets(type, shares.get(0).name(), "raw", zero);
+        assertTrue(first.items().isEmpty());
+        assertNotNull(first.nextPageToken());
+        var next = PageRequest.builder().pageToken(first.nextPageToken()).build();
+        var resumed =
+            all
+                ? client.listAllAssets(type, shares.get(0).name(), next)
+                : client.listAssets(type, shares.get(0).name(), "raw", next);
+        assertEquals(
+            all ? expected : expected.stream().filter(a -> a.schema().equals("raw")).toList(),
+            resumed.items());
+        assertNull(resumed.nextPageToken());
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(AssetType.class)
+  void getsTheRequestedAssetTypeUnderTheSameAlias(AssetType type, ReferenceServer server)
+      throws Exception {
+    var listed =
+        addDiscoveryAssets(server, type).stream()
+            .filter(a -> a.name().equals("orders"))
+            .findFirst()
+            .orElseThrow();
+    Asset expected =
+        listed instanceof Table t
+            ? new Table(
+                t.name(), t.share(), t.schema(), t.shareId(), t.id(), null, null, null, t.format())
+            : listed;
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      assertEquals(
+          expected,
+          client.getAsset(type, shares.get(0).name().toUpperCase(Locale.ROOT), "RAW", "ORDERS"));
+    }
+  }
+
+  @Test
+  void getsIcebergMetadataWithoutInventingListingFields(ReferenceServer server) throws Exception {
+    addDiscoveryAssets(server, AssetType.TABLE);
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      assertEquals(
+          new Table(
+              "trips",
+              shares.get(0).name(),
+              "raw",
+              shares.get(0).id(),
+              "main.lake.trips",
+              null,
+              null,
+              null,
+              List.of("iceberg")),
+          client.getAsset(AssetType.TABLE, shares.get(0).name(), "raw", "trips"));
+    }
+  }
+
+  @Test
+  void existingSchemaWithOnlyTablesHasAnEmptyVolumePage(ReferenceServer server) throws Exception {
+    addDiscoveryAssets(server, AssetType.TABLE);
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      var page =
+          client.listAssets(
+              AssetType.VOLUME, shares.get(0).name(), "tableonly", PageRequest.builder().build());
+      assertTrue(page.items().isEmpty());
+      assertNull(page.nextPageToken());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("assetOperations")
+  void assetErrorsRetainServerStatusAndMessage(AssetType type, String operation) {
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      String share = shares.get(0).name();
+      var error =
+          assertThrows(
+              OpenSharingException.class,
+              () -> {
+                switch (operation) {
+                  case "list" ->
+                      client.listAssets(type, share, "missing", PageRequest.builder().build());
+                  case "all" ->
+                      client.listAllAssets(type, hiddenShare, PageRequest.builder().build());
+                  case "get" -> client.getAsset(type, share, "raw", "missing");
+                  default -> throw new AssertionError(operation);
+                }
+              });
+      assertServerError(error, 404, "RESOURCE_DOES_NOT_EXIST");
+      String expected =
+          switch (operation) {
+            case "all" -> "share '" + hiddenShare + "' does not exist";
+            case "list" -> "schema 'missing' does not exist in share '" + share + "'";
+            case "get" ->
+                (type == AssetType.TABLE ? "table" : "volume")
+                    + " 'raw.missing' does not exist in share '"
+                    + share
+                    + "'";
+            default -> throw new AssertionError(operation);
+          };
+      assertEquals(expected, error.getMessage());
+    }
+  }
+
+  private static Stream<Arguments> assetOperations() {
+    return Stream.of(AssetType.values())
+        .flatMap(type -> Stream.of("list", "all", "get").map(op -> Arguments.of(type, op)));
+  }
+
+  @ParameterizedTest
+  @EnumSource(AssetType.class)
+  void invalidAssetPageTokenRetainsHttp400(AssetType type) {
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      assertServerError(
+          assertThrows(
+              OpenSharingException.class,
+              () ->
+                  client.listAllAssets(
+                      type,
+                      shares.get(0).name(),
+                      PageRequest.builder().pageToken("not-a-token").build())),
+          400,
+          "INVALID_PARAMETER_VALUE");
+    }
+  }
+
+  private List<Asset> addDiscoveryAssets(ReferenceServer server, AssetType type) throws Exception {
+    var json = new ObjectMapper();
+    var entries =
+        json.readTree(
+            Files.readString(Path.of("..", "test-fixtures", "integration", "assets.json")));
+    var body = json.createObjectNode();
+    var updates = body.putArray("updates");
+    for (int i = entries.size() - 1; i >= 0; i--) {
+      var e = entries.get(i);
+      var object = updates.addObject().put("action", "ADD").putObject("dataObject");
+      object.put("name", e.get("source").asText());
+      object.put("type", e.get("type").asText());
+      object.put("sharedAs", e.get("schema").asText() + "." + e.get("name").asText());
+    }
+    server.request(
+        "PATCH", PROVIDER + "/shares/" + shares.get(0).name(), ALICE, body.toString(), 200);
+    List<Asset> expected = new ArrayList<>();
+    for (var e : entries)
+      if (e.get("type").asText().equals(type.name())) {
+        String name = e.get("name").asText(),
+            schema = e.get("schema").asText(),
+            source = e.get("source").asText();
+        expected.add(
+            type == AssetType.TABLE
+                ? new Table(
+                    name,
+                    shares.get(0).name(),
+                    schema,
+                    shares.get(0).id(),
+                    source,
+                    e.get("location").asText(),
+                    null,
+                    strings(e.get("accessModes")),
+                    strings(e.get("format")))
+                : new Volume(
+                    name,
+                    shares.get(0).name(),
+                    schema,
+                    e.get("storageLocation").asText(),
+                    shares.get(0).id(),
+                    source));
+      }
+    return expected;
+  }
+
+  private static List<String> strings(JsonNode data) {
+    return StreamSupport.stream(data.spliterator(), false).map(JsonNode::asText).toList();
   }
 
   private static void assertServerError(OpenSharingException error, int status, String serverCode) {
