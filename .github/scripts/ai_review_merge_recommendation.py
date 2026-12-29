@@ -11,6 +11,7 @@ from typing import Any
 ALLOWED_SEVERITIES = {"low", "medium", "high", "critical"}
 BLOCKING_SEVERITIES = {"medium", "high", "critical"}
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+MAX_LISTED_FINDINGS = 20
 SENSITIVE_PATH_PATTERNS = (
     re.compile(r"^\.github(?:/|$)", re.IGNORECASE),
     re.compile(r"^\.opencodereview(?:/|$)", re.IGNORECASE),
@@ -204,6 +205,62 @@ def _decision(
     }
 
 
+def _code_span(text: str, limit: int) -> str:
+    # Findings quote PR content and file names, which the PR author controls. A code span
+    # keeps mentions, links and HTML inert; without backticks and angle brackets the text
+    # can neither close the span nor forge the summary comment's markers.
+    text = " ".join(CONTROL_CHARACTERS.sub(" ", text).split()).replace("`", "'")
+    text = text.replace("<", "'").replace(">", "'")
+    if len(text) > limit:
+        text = text[: limit - 1].rstrip() + "…"
+    return f"`{text}`"
+
+
+def blocking_findings_markdown(result: Any) -> str:
+    """Lists the findings that keep the review from recommending merge.
+
+    The publication helper doesn't repeat a finding on lines an earlier bot comment
+    already covers, so without this list a blocking finding can be invisible on the PR.
+    """
+    comments = result.get("comments") if isinstance(result, dict) else None
+    if not isinstance(comments, list):
+        return ""
+    items = []
+    for comment in comments:
+        if not isinstance(comment, dict):
+            continue
+        severity = comment.get("severity")
+        if not isinstance(severity, str) or severity.lower() not in BLOCKING_SEVERITIES:
+            continue
+        path = comment.get("path")
+        location = path if isinstance(path, str) and path else "(no file)"
+        start, end = comment.get("start_line"), comment.get("end_line")
+        if isinstance(start, int) and not isinstance(start, bool):
+            location += f":{start}"
+            if isinstance(end, int) and not isinstance(end, bool) and end > start:
+                location += f"-{end}"
+        content = comment.get("content")
+        summary = content if isinstance(content, str) and content.strip() else "(no description)"
+        items.append(
+            f"- **{severity.capitalize()}** {_code_span(location, 200)}: "
+            f"{_code_span(summary, 300)}"
+        )
+    if not items:
+        return ""
+    # GitHub refuses a comment over 65,536 characters, and the summary step would then add no
+    # merge recommendation at all.
+    listed = items[:MAX_LISTED_FINDINGS]
+    if len(items) > len(listed):
+        listed.append(
+            f"- {len(items) - len(listed)} more, in this run's `ocr-result.json` artifact."
+        )
+    return (
+        f"<details><summary>Blocking findings ({len(items)})</summary>\n\n"
+        "A finding on lines that an earlier review comment covers is not posted again, "
+        "so some of these may not appear inline.\n\n" + "\n".join(listed) + "\n\n</details>"
+    )
+
+
 def write_github_output(path: pathlib.Path, decision: dict[str, Any]) -> None:
     with path.open("a") as output:
         output.write(f"description={decision['description']}\n")
@@ -218,8 +275,10 @@ def main() -> None:
     parser.add_argument("--expected-base", required=True)
     parser.add_argument("--expected-head", required=True)
     parser.add_argument("--github-output", type=pathlib.Path)
+    parser.add_argument("--blocking-findings", type=pathlib.Path)
     args = parser.parse_args()
 
+    result = None
     try:
         result = json.loads(args.result.read_text())
         changed_paths = json.loads(args.changed_paths.read_text())
@@ -231,6 +290,8 @@ def main() -> None:
     print(json.dumps(decision, sort_keys=True))
     if args.github_output:
         write_github_output(args.github_output, decision)
+    if args.blocking_findings:
+        args.blocking_findings.write_text(blocking_findings_markdown(result))
 
 
 if __name__ == "__main__":
