@@ -183,7 +183,12 @@ class OpenSharingClientTest {
   void navigationEncodesRawNamesAndUsesOneRequest(String name, String encoded, boolean schemas)
       throws Exception {
     HttpClient http = new HttpClient();
-    Response response = new Response(200, schemas ? "{}" : "{\"share\":{\"name\":\"returned\"}}");
+    Response response =
+        new Response(
+            200,
+            schemas
+                ? "{\"items\":[{\"name\":\"raw\",\"share\":\"returned\"}]}"
+                : "{\"share\":{\"name\":\"returned\"}}");
     http.exchange =
         request -> {
           var rawUri = ((HttpRequestBase) request).getURI();
@@ -202,9 +207,12 @@ class OpenSharingClientTest {
         };
     try (var client = client(http)) {
       if (schemas) {
-        client.listSchemas(name, PageRequest.builder().maxResults(0).pageToken("a+b /?&=").build());
+        assertEquals(
+            new Page<>(List.of(new Schema("raw", "returned")), null),
+            client.listSchemas(
+                name, PageRequest.builder().maxResults(0).pageToken("a+b /?&=").build()));
       } else {
-        client.getShare(name);
+        assertEquals(new Share("returned", null, null, null, null), client.getShare(name));
       }
       assertEquals(1, http.sends.get());
       assertEquals(1, response.closes.get());

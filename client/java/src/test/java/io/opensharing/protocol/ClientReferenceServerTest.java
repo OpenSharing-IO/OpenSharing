@@ -255,14 +255,14 @@ class ClientReferenceServerTest {
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void listSchemasPreservesMissingAndUngrantErrors(boolean missing) {
+    String name = hiddenShare + (missing ? "-missing" : "");
     try (var client = OpenSharingClient.fromProfile(profilePath)) {
       var error =
           assertThrows(
               OpenSharingException.class,
-              () ->
-                  client.listSchemas(
-                      hiddenShare + (missing ? "-missing" : ""), PageRequest.builder().build()));
+              () -> client.listSchemas(name, PageRequest.builder().build()));
       assertServerError(error, 404, "RESOURCE_DOES_NOT_EXIST");
+      assertEquals("share '" + name + "' does not exist", error.getMessage());
     }
   }
 
