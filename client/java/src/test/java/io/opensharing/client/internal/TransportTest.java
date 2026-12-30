@@ -41,6 +41,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.SSLProtocolException;
 import org.apache.http.HttpHost;
 import org.apache.http.HttpRequest;
 import org.apache.http.HttpResponseInterceptor;
@@ -64,6 +68,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TransportTest {
@@ -500,6 +505,39 @@ class TransportTest {
                           }
                         }))
         .build();
+  }
+
+  static List<SSLException> tlsFailures() {
+    return List.of(
+        new SSLHandshakeException("protocol negotiation failed: TEST_ONLY_TOKEN"),
+        new SSLProtocolException("protocol error: TEST_ONLY_TOKEN"),
+        new SSLPeerUnverifiedException("certificate validation failed: TEST_ONLY_TOKEN"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("tlsFailures")
+  void tlsFailureIsSafeAndDoesNotRetry(SSLException failure) {
+    AtomicInteger attempts = new AtomicInteger();
+    List<Integer> waits = new ArrayList<>();
+    try (Transport transport =
+        transport(
+            request -> {
+              attempts.incrementAndGet();
+              throw failure;
+            },
+            waits)) {
+      OpenSharingException error =
+          assertThrows(
+              OpenSharingException.class,
+              () -> transport.get(List.of("shares"), Map.of(), value -> value));
+      assertEquals("NETWORK_ERROR", error.getCode());
+      assertEquals("OpenSharing TLS connection failed.", error.getMessage());
+      assertNull(error.getHttpStatus());
+      assertNull(error.getServerErrorCode());
+      assertSafe(error);
+      assertEquals(1, attempts.get());
+      assertTrue(waits.isEmpty());
+    }
   }
 
   @Test

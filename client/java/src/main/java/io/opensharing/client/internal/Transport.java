@@ -262,7 +262,7 @@ public final class Transport implements AutoCloseable {
 
   private static String networkKind(IOException error) {
     if (error instanceof UnknownHostException) return "DNS resolution failed";
-    if (error instanceof SSLException) return "certificate validation failed";
+    if (error instanceof SSLException) return "TLS connection failed";
     if (error instanceof ConnectTimeoutException) return "connection timed out";
     if (error instanceof ConnectException
         && error.getMessage() != null

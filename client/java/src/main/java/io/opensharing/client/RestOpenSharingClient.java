@@ -18,6 +18,7 @@ final class RestOpenSharingClient implements OpenSharingClient {
   }
 
   static OpenSharingClient fromProfile(Path path, ClientOptions options) {
+    Objects.requireNonNull(path, "path must not be null.");
     ClientOptions effective = options == null ? ClientOptions.builder().build() : options;
     return new RestOpenSharingClient(new Transport(ProfileLoader.load(path), effective));
   }
