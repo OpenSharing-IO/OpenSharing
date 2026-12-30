@@ -24,11 +24,17 @@ class OpenSharingClient(ABC):
 
     @abstractmethod
     def get_share(self, share: str) -> Share:
-        """Return metadata for a share visible to the recipient."""
+        """Return share metadata; missing or inaccessible shares raise OpenSharingError.
+
+        The error preserves the server's HTTP status and error code.
+        """
 
     @abstractmethod
     def list_schemas(self, share: str, page_request: PageRequest) -> Page[Schema]:
-        """Return one page of exposed schemas in the share."""
+        """Return one page of exposed schemas in the share.
+
+        Follow next_page_token even when items is empty.
+        """
 
     @abstractmethod
     def close(self) -> None:
