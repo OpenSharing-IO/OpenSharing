@@ -189,7 +189,7 @@ class ClientReferenceServerTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void getSharePreservesMissingAndUngrantErrors(boolean missing) {
+  void getSharePreservesMissingAndUngrantedErrors(boolean missing) {
     String name = hiddenShare + (missing ? "-missing" : "");
     try (var client = OpenSharingClient.fromProfile(profilePath)) {
       var error = assertThrows(OpenSharingException.class, () -> client.getShare(name));
@@ -254,7 +254,7 @@ class ClientReferenceServerTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void listSchemasPreservesMissingAndUngrantErrors(boolean missing) {
+  void listSchemasPreservesMissingAndUngrantedErrors(boolean missing) {
     String name = hiddenShare + (missing ? "-missing" : "");
     try (var client = OpenSharingClient.fromProfile(profilePath)) {
       var error =

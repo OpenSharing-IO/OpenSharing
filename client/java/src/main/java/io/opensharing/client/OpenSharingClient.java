@@ -14,8 +14,16 @@ public interface OpenSharingClient extends AutoCloseable {
 
   Page<Share> listShares(PageRequest pageRequest);
 
+  /**
+   * Returns share metadata; missing or inaccessible shares raise {@link OpenSharingException}
+   * preserving the server's HTTP status and error code.
+   */
   Share getShare(String share);
 
+  /**
+   * Returns one page of schemas. Follow {@link Page#nextPageToken()} even when {@link Page#items()}
+   * is empty.
+   */
   Page<Schema> listSchemas(String share, PageRequest pageRequest);
 
   /** Call after all operations finish; do not overlap calls to close. */
