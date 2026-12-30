@@ -18,6 +18,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @ExtendWith(ReferenceServerExtension.class)
 class ClientReferenceServerTest {
@@ -64,7 +66,11 @@ class ClientReferenceServerTest {
     profile =
         (ObjectNode)
             server.request(
-                "GET", URI.create(recipient.path("activationUrl").asText()).getPath(), null, null, 200);
+                "GET",
+                URI.create(recipient.path("activationUrl").asText()).getPath(),
+                null,
+                null,
+                200);
     for (Share share : shares) {
       server.request(
           "PATCH",
@@ -119,7 +125,8 @@ class ClientReferenceServerTest {
       assertTrue(empty.items().isEmpty());
       assertNotNull(empty.nextPageToken());
       assertFalse(empty.nextPageToken().isEmpty());
-      var resumed = client.listShares(PageRequest.builder().pageToken(empty.nextPageToken()).build());
+      var resumed =
+          client.listShares(PageRequest.builder().pageToken(empty.nextPageToken()).build());
       assertEquals(shares, resumed.items());
       assertNull(resumed.nextPageToken());
     }
@@ -139,6 +146,7 @@ class ClientReferenceServerTest {
   @Test
   void invalidBearerTokenRetainsHttp401() throws Exception {
     profile.put("bearerToken", "INVALID_TEST_TOKEN");
+    profile.put("expirationTime", "unrecognized");
     Files.writeString(profilePath, profile.toString());
     try (var client = OpenSharingClient.fromProfile(profilePath)) {
       var error =
@@ -153,6 +161,16 @@ class ClientReferenceServerTest {
   void retainsConfiguredEndpointPathPrefix() {
     assertEquals(
         ReferenceServer.PROTOCOL_PATH, URI.create(profile.path("endpoint").asText()).getPath());
+    try (var client = OpenSharingClient.fromProfile(profilePath)) {
+      assertEquals(shares, client.listShares(PageRequest.builder().build()).items());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"2000-01-01", "2000-01-01T12:00Z", "unrecognized"})
+  void unrecognizedExpirationLeavesAuthenticationToServer(String value) throws Exception {
+    profile.put("expirationTime", value);
+    Files.writeString(profilePath, profile.toString());
     try (var client = OpenSharingClient.fromProfile(profilePath)) {
       assertEquals(shares, client.listShares(PageRequest.builder().build()).items());
     }

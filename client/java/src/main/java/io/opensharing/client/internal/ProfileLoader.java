@@ -19,6 +19,8 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.regex.Pattern;
+import org.apache.http.HttpHost;
+import org.apache.http.client.utils.URIUtils;
 
 public final class ProfileLoader {
   private static final ObjectMapper JSON =
@@ -72,8 +74,9 @@ public final class ProfileLoader {
     String endpoint = url(field(data, "endpoint", true, true).textValue(), "endpoint");
     String token = field(data, "bearerToken", true, true).textValue();
     JsonNode expiration = field(data, "expirationTime", false, true);
-    Instant instant = expiration == null ? null : expiration(expiration.textValue());
-    return new Profile(1, endpoint, token, instant);
+    String expirationText = expiration == null ? null : expiration.textValue();
+    Instant instant = expirationText == null ? null : expiration(expirationText);
+    return new Profile(1, endpoint, token, instant, expirationText);
   }
 
   private static JsonNode field(JsonNode data, String name, boolean required, boolean string) {
@@ -98,12 +101,18 @@ public final class ProfileLoader {
   private static String url(String value, String field) {
     try {
       URI uri = new URI(value);
+      HttpHost host = URIUtils.extractHost(uri);
+      String authority = uri.getAuthority();
+      int portSeparator = authority == null ? -1 : authority.lastIndexOf(':');
       if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
-          || uri.getHost() == null
-          || uri.getRawUserInfo() != null
+          || host == null
+          || host.getHostName().isEmpty()
+          || authority.indexOf('@') >= 0
           || uri.getRawQuery() != null
           || uri.getRawFragment() != null
-          || uri.getPort() > 65535) {
+          || host.getPort() > 65535
+          || (portSeparator > authority.lastIndexOf(']')
+              && !authority.substring(portSeparator + 1).matches("[0-9]*"))) {
         throw invalid(field, "Invalid URL for profile field: " + field + ".");
       }
       return value.replaceFirst("/+$", "");
@@ -130,7 +139,7 @@ public final class ProfileLoader {
       int nanos = fraction == null ? 0 : Integer.parseInt((fraction + "000000000").substring(0, 9));
       return Instant.ofEpochSecond(local.toEpochSecond(ZoneOffset.UTC) - offset, nanos);
     } catch (DateTimeException e) {
-      throw invalid("expirationTime", "Invalid expirationTime timestamp.");
+      return null;
     }
   }
 

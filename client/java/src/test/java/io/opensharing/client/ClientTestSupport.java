@@ -21,7 +21,7 @@ import org.apache.http.protocol.HttpContext;
 
 final class ClientTestSupport {
   static final Profile PROFILE =
-      new Profile(1, "https://provider.example/open-sharing", "TEST_ONLY_TOKEN", null);
+      new Profile(1, "https://provider.example/open-sharing", "TEST_ONLY_TOKEN", null, null);
 
   @FunctionalInterface
   interface Exchange {

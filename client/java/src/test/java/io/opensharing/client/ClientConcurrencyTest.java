@@ -168,7 +168,8 @@ class ClientConcurrencyTest {
             1,
             ClientTestSupport.PROFILE.endpoint(),
             "TEST_ONLY_TOKEN",
-            expiration);
+            expiration,
+            null);
     CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
     try (Fixture fixture = new Fixture(profile, clock, seconds -> fail("Unexpected retry"))) {
       fixture.http.exchange =

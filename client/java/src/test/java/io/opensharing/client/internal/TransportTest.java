@@ -76,7 +76,7 @@ class TransportTest {
     AtomicInteger calls = new AtomicInteger();
     List<String> sent = new ArrayList<>();
     List<Integer> waits = new ArrayList<>();
-    Profile profile = new Profile(1, PROFILE.endpoint(), PROFILE.bearerToken(), expiry);
+    Profile profile = new Profile(1, PROFILE.endpoint(), PROFILE.bearerToken(), expiry, null);
     try (Transport transport =
         new Transport(
             profile,
@@ -136,7 +136,7 @@ class TransportTest {
     List<Integer> waits = new ArrayList<>();
     Profile profile =
         new Profile(
-            1, "http://127.0.0.1:" + server.getAddress().getPort(), "TEST_ONLY_TOKEN", null);
+            1, "http://127.0.0.1:" + server.getAddress().getPort(), "TEST_ONLY_TOKEN", null, null);
     try (Transport transport =
         new Transport(
             profile,
@@ -224,7 +224,7 @@ class TransportTest {
       System.setProperty("http.nonProxyHosts", bypass ? "127.0.0.1" : "");
       Profile profile =
           new Profile(
-              1, "http://127.0.0.1:" + origin.getAddress().getPort(), "TEST_ONLY_TOKEN", null);
+              1, "http://127.0.0.1:" + origin.getAddress().getPort(), "TEST_ONLY_TOKEN", null, null);
       try (Transport transport = new Transport(profile, ClientOptions.builder().build())) {
         assertEquals("{}", transport.get(List.of("shares"), Map.of(), value -> value).toString());
       }
@@ -276,7 +276,7 @@ class TransportTest {
       destination.start();
       Profile profile =
           new Profile(
-              1, "http://127.0.0.1:" + origin.getAddress().getPort(), "TEST_ONLY_TOKEN", null);
+              1, "http://127.0.0.1:" + origin.getAddress().getPort(), "TEST_ONLY_TOKEN", null, null);
       try (Transport transport = new Transport(profile, ClientOptions.builder().build())) {
         OpenSharingException error =
             assertThrows(
@@ -299,7 +299,7 @@ class TransportTest {
 
   @Test
   void interruptionBeforeHeadersRestoresFlagWithoutRetry() throws Exception {
-    Profile profile = new Profile(1, "http://provider.invalid", "TEST_ONLY_TOKEN", null);
+    Profile profile = new Profile(1, "http://provider.invalid", "TEST_ONLY_TOKEN", null, null);
     AtomicInteger attempts = new AtomicInteger();
     try (Transport transport =
         new Transport(
@@ -340,7 +340,7 @@ class TransportTest {
     HttpServer server = respondingServer(status, requests);
     Profile profile =
         new Profile(
-            1, "http://127.0.0.1:" + server.getAddress().getPort(), "TEST_ONLY_TOKEN", null);
+            1, "http://127.0.0.1:" + server.getAddress().getPort(), "TEST_ONLY_TOKEN", null, null);
     PoolingHttpClientConnectionManager connections = new PoolingHttpClientConnectionManager();
     try (Transport transport =
         new Transport(
@@ -381,7 +381,7 @@ class TransportTest {
     HttpServer server = respondingServer(503, requests);
     Profile profile =
         new Profile(
-            1, "http://127.0.0.1:" + server.getAddress().getPort(), "TEST_ONLY_TOKEN", null);
+            1, "http://127.0.0.1:" + server.getAddress().getPort(), "TEST_ONLY_TOKEN", null, null);
     PoolingHttpClientConnectionManager connections = new PoolingHttpClientConnectionManager();
     List<Integer> waits = new ArrayList<>();
     try (Transport transport =
@@ -422,7 +422,7 @@ class TransportTest {
     HttpServer server = respondingServer(200, requests);
     Profile profile =
         new Profile(
-            1, "http://127.0.0.1:" + server.getAddress().getPort(), "TEST_ONLY_TOKEN", null);
+            1, "http://127.0.0.1:" + server.getAddress().getPort(), "TEST_ONLY_TOKEN", null, null);
     PoolingHttpClientConnectionManager connections = new PoolingHttpClientConnectionManager();
     List<Integer> waits = new ArrayList<>();
     try (Transport transport =
@@ -505,7 +505,7 @@ class TransportTest {
   @Test
   void dnsFailureExhaustsRetriesWithoutLeakingNativeError() throws Exception {
     Profile profile =
-        new Profile(1, "http://dns-test.invalid/open-sharing", "TEST_ONLY_TOKEN", null);
+        new Profile(1, "http://dns-test.invalid/open-sharing", "TEST_ONLY_TOKEN", null, null);
     AtomicInteger attempts = new AtomicInteger();
     List<Integer> waits = new ArrayList<>();
     try (Transport transport =
@@ -558,8 +558,9 @@ class TransportTest {
     Profile profile =
         new Profile(
             1,
-            "http://dns-test.invalid:" + server.getAddress().getPort() + "/open-sharing",
+            "http://dns_test.invalid:" + server.getAddress().getPort() + "/open-sharing",
             "TEST_ONLY_TOKEN",
+            null,
             null);
     try (Transport transport =
         new Transport(
@@ -570,6 +571,7 @@ class TransportTest {
                     .disableAutomaticRetries()
                     .setDnsResolver(
                         host -> {
+                          assertEquals("dns_test.invalid", host);
                           if (attempts.incrementAndGet() == 1)
                             throw new UnknownHostException("TEST_ONLY_TOKEN");
                           return new InetAddress[] {InetAddress.getByName("127.0.0.1")};
@@ -591,7 +593,7 @@ class TransportTest {
     try (Socket bound = new Socket()) {
       bound.bind(new InetSocketAddress("127.0.0.1", 0));
       Profile profile =
-          new Profile(1, "http://127.0.0.1:" + bound.getLocalPort(), "TEST_ONLY_TOKEN", null);
+          new Profile(1, "http://127.0.0.1:" + bound.getLocalPort(), "TEST_ONLY_TOKEN", null, null);
       AtomicInteger attempts = new AtomicInteger();
       try (Transport transport =
           new Transport(
@@ -652,6 +654,7 @@ class TransportTest {
             1,
             "http://127.0.0.1:" + server.getAddress().getPort() + "/open%2f%73haring//v1",
             "TEST_ONLY_TOKEN",
+            null,
             null);
     Map<String, String> query =
         token.isEmpty() ? Map.of() : Map.of("maxResults", "0", "pageToken", token);
@@ -766,7 +769,7 @@ class TransportTest {
     List<Integer> waits = new ArrayList<>();
     Profile profile =
         new Profile(
-            1, PROFILE.endpoint(), PROFILE.bearerToken(), expiry);
+            1, PROFILE.endpoint(), PROFILE.bearerToken(), expiry, null);
     try (Transport transport =
         new Transport(
             profile,
@@ -829,7 +832,7 @@ class TransportTest {
     Instant boundary = Instant.parse("2030-01-01T00:00:00.123456789Z");
     AtomicReference<Instant> now = new AtomicReference<>(boundary.plusNanos(nanosFromExpiration));
     AtomicInteger sends = new AtomicInteger();
-    Profile profile = new Profile(1, PROFILE.endpoint(), PROFILE.bearerToken(), boundary);
+    Profile profile = new Profile(1, PROFILE.endpoint(), PROFILE.bearerToken(), boundary, null);
     try (Transport transport =
         new Transport(
             profile,
@@ -881,7 +884,7 @@ class TransportTest {
   void invalidAuthHeadersAreSafelyRejectedBeforeSend(String token) {
     AtomicInteger sends = new AtomicInteger();
     List<Integer> waits = new ArrayList<>();
-    Profile profile = new Profile(1, PROFILE.endpoint(), token, null);
+    Profile profile = new Profile(1, PROFILE.endpoint(), token, null, null);
     try (Transport transport =
         new Transport(
             profile,
@@ -960,7 +963,7 @@ class TransportTest {
   }
 
   private static final Profile PROFILE =
-      new Profile(1, "https://provider.example", "TEST_ONLY_TOKEN", null);
+      new Profile(1, "https://provider.example", "TEST_ONLY_TOKEN", null, null);
 
   @Test
   void otherNetworkIoFailureDoesNotRetry() {

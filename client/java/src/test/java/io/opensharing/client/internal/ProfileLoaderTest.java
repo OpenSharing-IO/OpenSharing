@@ -55,9 +55,7 @@ class ProfileLoaderTest {
                     .put("expirationTime", "2026-12-31T14:00:00.123456+02:00")
                     .put("futureField", true)));
     assertEquals("https://provider.example/Open//Sharing%2F", profile.endpoint());
-    assertEquals(
-        Instant.parse("2026-12-31T12:00:00.123456Z"),
-        profile.expirationTime());
+    assertEquals(Instant.parse("2026-12-31T12:00:00.123456Z"), profile.expirationTime());
     assertEquals("TEST_ONLY_TOKEN", profile.bearerToken());
     assertFalse(profile.toString().contains("TEST_ONLY_TOKEN"));
   }
@@ -96,27 +94,34 @@ class ProfileLoaderTest {
         ProfileLoader.load(write(base().put("endpoint", value))).endpoint());
   }
 
-  @ParameterizedTest
-  @ValueSource(
-      strings = {
-        "invalid",
-        "2026-12-31T12:00:00",
-        "2026-02-30T12:00:00Z",
-        "2026-12-31T12:00:00+0200",
-        "2026-12-31T12:00Z",
-        "2026-12-31",
-        "2026-12-31T12:00:00.Z",
-        "2026-12-31t12:00:00z",
-        "2026-12-31T24:00:00Z",
-        "2026-12-31T12:00:00+24:00",
-        "2026-12-31T12:00:00+01:60"
-      })
-  void invalidTimestamps(String value) throws Exception {
-    failure(
-        write(base().put("expirationTime", value)),
-        "INVALID_PROFILE",
-        "expirationTime",
-        "Invalid expirationTime timestamp.");
+  @Test
+  void sharedEndpointFixtures() throws Exception {
+    var fixture = Path.of("..", "test-fixtures", "profiles", "endpoints.json");
+    var cases = JSON.readTree(fixture.toFile());
+    for (var value : cases.path("valid")) {
+      assertEquals(
+          value.textValue().replaceFirst("/+$", ""),
+          ProfileLoader.load(write(base().put("endpoint", value.textValue()))).endpoint());
+    }
+    for (var value : cases.path("invalid")) {
+      failure(
+          write(base().put("endpoint", value.textValue())),
+          "INVALID_PROFILE",
+          "endpoint",
+          "Invalid URL for profile field: endpoint.");
+    }
+  }
+
+  @Test
+  void unrecognizedExpirationSkipsLocalCheckAndPreservesText() throws Exception {
+    var fixture = Path.of("..", "test-fixtures", "profiles", "expiration-fallback.json");
+    for (var value : JSON.readTree(fixture.toFile())) {
+      ObjectNode data = base();
+      data.set("expirationTime", value);
+      Profile profile = ProfileLoader.load(write(data));
+      assertNull(profile.expirationTime(), value.toString());
+      assertEquals(value.isNull() ? null : value.textValue(), profile.expirationTimeText());
+    }
   }
 
   @ParameterizedTest
@@ -140,11 +145,10 @@ class ProfileLoaderTest {
     Instant expected =
         Instant.parse(
             precision == 7 ? "2026-12-31T12:00:00.1234567Z" : "2026-12-31T12:00:00.123456789Z");
-    assertEquals(
-        expected,
-        ProfileLoader.load(
-                write(base().put("expirationTime", "2026-12-31T12:00:00." + digits + "Z")))
-            .expirationTime());
+    String original = "2026-12-31T12:00:00." + digits + "Z";
+    Profile profile = ProfileLoader.load(write(base().put("expirationTime", original)));
+    assertEquals(expected, profile.expirationTime());
+    assertEquals(original, profile.expirationTimeText());
     assertEquals(
         expected,
         ProfileLoader.load(
@@ -169,9 +173,7 @@ class ProfileLoaderTest {
           "Required profile field must not be null: " + field + ".");
     }
     for (String field :
-        new String[] {
-          "shareCredentialsVersion", "endpoint", "bearerToken", "expirationTime"
-        }) {
+        new String[] {"shareCredentialsVersion", "endpoint", "bearerToken", "expirationTime"}) {
       failure(
           write(base().put(field, false)),
           "INVALID_PROFILE",
@@ -209,10 +211,7 @@ class ProfileLoaderTest {
   void nullOptionalFieldsAndExactToken() throws Exception {
     Profile profile =
         ProfileLoader.load(
-            write(
-                base()
-                    .putNull("expirationTime")
-                    .put("bearerToken", " TEST_ONLY_TOKEN ")));
+            write(base().putNull("expirationTime").put("bearerToken", " TEST_ONLY_TOKEN ")));
     assertNull(profile.expirationTime());
     assertEquals(" TEST_ONLY_TOKEN ", profile.bearerToken());
   }
@@ -297,21 +296,18 @@ class ProfileLoaderTest {
   void sharedFixtures() {
     Path fixtures = Path.of("..", "test-fixtures", "profiles");
     assertEquals(
-        new Profile(1, "https://provider.example/open-sharing", "TEST_ONLY_TOKEN", null),
+        new Profile(1, "https://provider.example/open-sharing", "TEST_ONLY_TOKEN", null, null),
         ProfileLoader.load(fixtures.resolve("basic.json")));
     assertEquals(
-        new Profile(
-            1,
-            "https://provider.example/Open//Sharing%2F",
-            "TEST_ONLY_TOKEN",
-            null),
+        new Profile(1, "https://provider.example/Open//Sharing%2F", "TEST_ONLY_TOKEN", null, null),
         ProfileLoader.load(fixtures.resolve("path-prefix.json")));
     assertEquals(
         new Profile(
             1,
             "https://provider.example/open-sharing",
             "TEST_ONLY_TOKEN",
-            Instant.parse("2026-12-31T12:00:00.123456Z")),
+            Instant.parse("2026-12-31T12:00:00.123456Z"),
+            "2026-12-31T14:00:00.123456+02:00"),
         ProfileLoader.load(fixtures.resolve("expiration.json")));
     failure(
         fixtures.resolve("duplicate-key.json"),
