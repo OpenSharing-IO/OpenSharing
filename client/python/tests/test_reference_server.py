@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -14,7 +15,6 @@ from opensharing import (
     Table,
     Volume,
 )
-from dataclasses import replace
 
 PROTOCOL = "/sdk-tests/open-sharing"
 
@@ -275,7 +275,7 @@ def test_navigation_preserves_invalid_bearer_error(shared_assets):
 
 @pytest.fixture
 def discovery_assets(shared_assets, reference_server, shared_fixtures):
-    path, profile, shares, hidden = shared_assets
+    path, _profile, shares, _hidden = shared_assets
     base, provider = reference_server
     entries = json.loads((shared_fixtures / "integration/assets.json").read_text())
     result = provider.patch(
@@ -396,6 +396,7 @@ def test_gets_iceberg_metadata_without_inventing_listing_fields(discovery_assets
             "trips",
             shares[0].name,
             "raw",
+            None,
             shares[0].id,
             "main.lake.trips",
             format=("iceberg",),

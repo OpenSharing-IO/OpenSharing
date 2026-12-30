@@ -59,12 +59,17 @@ class AssetType(Enum):
 
 @dataclass(frozen=True, slots=True)
 class Table:
+    """Shared table metadata; omitted optional fields remain None.
+
+    Readers use Delta for missing format and URL access for missing access_modes.
+    """
+
     name: str
     share: str
     schema: str
+    location: str | None = None
     share_id: str | None = None
     id: str | None = None
-    location: str | None = None
     auxiliary_locations: tuple[str, ...] | None = None
     access_modes: tuple[str, ...] | None = None
     format: tuple[str, ...] | None = None

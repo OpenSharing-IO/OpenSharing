@@ -40,19 +40,28 @@ class OpenSharingClient(ABC):
     def list_assets(
         self, asset_type: AssetType, share: str, schema: str, page_request: PageRequest
     ) -> Page[Asset]:
-        """Return one page of the selected asset type in a share schema."""
+        """Return one schema's page, with Table/Volume items matching asset_type.
+
+        Follow next_page_token even when items is empty.
+        """
 
     @abstractmethod
     def list_all_assets(
         self, asset_type: AssetType, share: str, page_request: PageRequest
     ) -> Page[Asset]:
-        """Return one page across the share's schemas."""
+        """Return one page across schemas, with Table/Volume items matching asset_type.
+
+        Follow next_page_token even when items is empty.
+        """
 
     @abstractmethod
     def get_asset(
         self, asset_type: AssetType, share: str, schema: str, name: str
     ) -> Asset:
-        """Return one asset's metadata from its type's endpoint."""
+        """Return a Table or Volume, as selected by asset_type.
+
+        Missing or inaccessible assets raise OpenSharingError with server status and code.
+        """
 
     @abstractmethod
     def close(self) -> None:

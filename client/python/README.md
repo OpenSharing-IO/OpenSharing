@@ -31,6 +31,7 @@ or `list_all_assets(AssetType.VOLUME, "sales", page_request)`. Both return one
 `get_asset(asset_type, share, schema, name)` returns a `Table` or `Volume` directly.
 Table metadata preserves formats, access modes, locations, and identifiers;
 Volume includes its storage location. Omitted optional fields remain None.
+Both constructors put the location fourth, followed by `share_id` and `id`.
 These operations retrieve metadata; credential vending and storage reads are separate.
 
 Initialization validates the local profile and creates a reusable HTTP session without connecting.

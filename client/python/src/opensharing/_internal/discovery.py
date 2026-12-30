@@ -97,15 +97,15 @@ def decode_asset(asset_type: AssetType, data: object) -> Asset:
     share_id, asset_id = _string(data, "shareId"), _string(data, "id")
     if asset_type is AssetType.TABLE:
         return Table(
-            name,
-            share,
-            schema,
-            share_id,
-            asset_id,
-            _string(data, "location"),
-            _strings(data, "auxiliaryLocations"),
-            _strings(data, "accessModes"),
-            _strings(data, "format"),
+            name=name,
+            share=share,
+            schema=schema,
+            location=_string(data, "location"),
+            share_id=share_id,
+            id=asset_id,
+            auxiliary_locations=_strings(data, "auxiliaryLocations"),
+            access_modes=_strings(data, "accessModes"),
+            format=_strings(data, "format"),
         )
     if asset_type is AssetType.VOLUME:
         return Volume(

@@ -13,9 +13,9 @@ TABLES = [
         "orders",
         "Sales",
         " raw ",
+        "s3://bucket/root/",
         "share-id",
         "table-id",
-        "s3://bucket/root/",
         ("s3://bucket/extra/",),
         ("url", "dir", "future-mode"),
         ("delta", "iceberg", "future-format"),
@@ -162,6 +162,16 @@ def test_validates_names_pagination_and_closed_state_in_order(configured_client)
         with pytest.raises(RuntimeError, match="closed"):
             invoke(client, AssetType.TABLE, op)
     session.send.assert_not_called()
+
+
+def test_asset_constructors_share_location_and_identifier_order():
+    args = ("a", "s", "r", "s3://bucket/root/", "share-id", "asset-id")
+    table, volume = Table(*args), Volume(*args)
+    assert (table.location, table.share_id, table.id) == (
+        volume.storage_location,
+        volume.share_id,
+        volume.id,
+    )
 
 
 def test_table_snapshots_optional_arrays_without_inventing_defaults():
