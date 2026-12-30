@@ -31,6 +31,7 @@ or `listAllAssets(AssetType.VOLUME, "sales", pageRequest)`. Both return one
 `getAsset(type, share, schema, name)` returns a `Table` or `Volume` directly.
 Table metadata preserves formats, access modes, locations, and identifiers;
 Volume includes its storage location. Omitted optional fields remain null.
+Both constructors put the location fourth, followed by `shareId` and `id`.
 These operations retrieve metadata; credential vending and storage reads are separate.
 
 Initialization validates the local profile and creates a reusable HTTP client without connecting.

@@ -49,10 +49,10 @@ class AssetDiscoveryTest {
           assertFalse(request instanceof HttpEntityEnclosingRequest);
           assertEquals(
               "Bearer TEST_ONLY_TOKEN", request.getFirstHeader("Authorization").getValue());
+          var parameters = new URIBuilder(uri).getQueryParams();
           var query = new java.util.HashMap<String, String>();
-          new URIBuilder(uri)
-              .getQueryParams()
-              .forEach(pair -> query.put(pair.getName(), pair.getValue()));
+          parameters.forEach(pair -> query.put(pair.getName(), pair.getValue()));
+          assertEquals(query.size(), parameters.size());
           assertEquals(
               operation.equals("get")
                   ? Map.of()
@@ -76,9 +76,9 @@ class AssetDiscoveryTest {
                 "orders",
                 "Sales",
                 " raw ",
+                "s3://bucket/root/",
                 "share-id",
                 "table-id",
-                "s3://bucket/root/",
                 List.of("s3://bucket/extra/"),
                 List.of("url", "dir", "future-mode"),
                 List.of("delta", "iceberg", "future-format")),
@@ -149,16 +149,21 @@ class AssetDiscoveryTest {
   void validatesTypeThenNamesThenPaginationAndClosedState() {
     HttpClient http = new HttpClient();
     try (var client = client(http)) {
-      assertThrows(NullPointerException.class, () -> client.listAssets(null, null, null, null));
-      assertThrows(NullPointerException.class, () -> client.listAllAssets(null, null, null));
-      assertThrows(NullPointerException.class, () -> client.getAsset(null, null, null, null));
+      var invalidPage = PageRequest.builder().maxResults(-1).build();
+      assertThrows(NullPointerException.class, () -> client.listAssets(null, ".", ".", invalidPage));
+      assertThrows(NullPointerException.class, () -> client.listAllAssets(null, ".", invalidPage));
+      assertThrows(NullPointerException.class, () -> client.getAsset(null, ".", ".", "."));
+      assertThrows(
+          IllegalArgumentException.class, () -> client.getAsset(AssetType.TABLE, ".", null, null));
+      assertThrows(
+          IllegalArgumentException.class, () -> client.getAsset(AssetType.TABLE, "s", ".", null));
+      assertThrows(
+          IllegalArgumentException.class, () -> client.listAllAssets(AssetType.TABLE, ".", null));
       assertThrows(
           NullPointerException.class, () -> client.listAssets(AssetType.TABLE, "s", "r", null));
       assertThrows(
           IllegalArgumentException.class,
-          () ->
-              client.listAllAssets(
-                  AssetType.TABLE, "s", PageRequest.builder().maxResults(-1).build()));
+          () -> client.listAllAssets(AssetType.TABLE, "s", invalidPage));
       for (String invalid : List.of("", ".", "..")) {
         assertThrows(
             IllegalArgumentException.class,
@@ -177,6 +182,16 @@ class AssetDiscoveryTest {
         assertThrows(IllegalStateException.class, () -> invoke(client, AssetType.TABLE, op));
       assertEquals(0, http.sends.get());
     }
+  }
+
+  @Test
+  void assetConstructorsShareLocationAndIdentifierOrder() {
+    var table =
+        new Table("a", "s", "r", "s3://bucket/root/", "share-id", "asset-id", null, null, null);
+    var volume = new Volume("a", "s", "r", "s3://bucket/root/", "share-id", "asset-id");
+    assertEquals(volume.storageLocation(), table.location());
+    assertEquals(volume.shareId(), table.shareId());
+    assertEquals(volume.id(), table.id());
   }
 
   @Test

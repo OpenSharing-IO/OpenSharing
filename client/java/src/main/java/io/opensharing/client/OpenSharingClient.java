@@ -26,10 +26,22 @@ public interface OpenSharingClient extends AutoCloseable {
    */
   Page<Schema> listSchemas(String share, PageRequest pageRequest);
 
+  /**
+   * Returns one page in the schema, with concrete asset types matching {@code type}.
+   * Follow {@link Page#nextPageToken()} even when {@link Page#items()} is empty.
+   */
   Page<Asset> listAssets(AssetType type, String share, String schema, PageRequest pageRequest);
 
+  /**
+   * Returns one page across schemas in the share, with concrete asset types matching {@code type}.
+   * Follow {@link Page#nextPageToken()} even when {@link Page#items()} is empty.
+   */
   Page<Asset> listAllAssets(AssetType type, String share, PageRequest pageRequest);
 
+  /**
+   * Returns a {@link Table} or {@link Volume}, as selected by {@code type}.
+   * Missing or inaccessible assets raise {@link OpenSharingException} with server status and code.
+   */
   Asset getAsset(AssetType type, String share, String schema, String name);
 
   /** Call after all operations finish; do not overlap calls to close. */

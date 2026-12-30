@@ -2,13 +2,17 @@ package io.opensharing.client;
 
 import java.util.List;
 
+/**
+ * Shared table metadata; omitted optional fields remain {@code null}.
+ * Readers use Delta for missing {@code format} and URL access for missing {@code accessModes}.
+ */
 public record Table(
     String name,
     String share,
     String schema,
+    String location,
     String shareId,
     String id,
-    String location,
     List<String> auxiliaryLocations,
     List<String> accessModes,
     List<String> format)

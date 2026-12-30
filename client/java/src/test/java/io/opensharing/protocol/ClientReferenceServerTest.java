@@ -402,7 +402,7 @@ class ClientReferenceServerTest {
     Asset expected =
         listed instanceof Table t
             ? new Table(
-                t.name(), t.share(), t.schema(), t.shareId(), t.id(), null, null, null, t.format())
+                t.name(), t.share(), t.schema(), null, t.shareId(), t.id(), null, null, t.format())
             : listed;
     try (var client = OpenSharingClient.fromProfile(profilePath)) {
       assertEquals(
@@ -420,9 +420,9 @@ class ClientReferenceServerTest {
               "trips",
               shares.get(0).name(),
               "raw",
+              null,
               shares.get(0).id(),
               "main.lake.trips",
-              null,
               null,
               null,
               List.of("iceberg")),
@@ -526,9 +526,9 @@ class ClientReferenceServerTest {
                     name,
                     shares.get(0).name(),
                     schema,
+                    e.get("location").asText(),
                     shares.get(0).id(),
                     source,
-                    e.get("location").asText(),
                     null,
                     strings(e.get("accessModes")),
                     strings(e.get("format")))
