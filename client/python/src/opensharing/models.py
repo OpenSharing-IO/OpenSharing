@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Generic, TypeVar
 
@@ -32,4 +32,14 @@ class Share:
 
     def __post_init__(self) -> None:
         if self.properties is not None:
-            object.__setattr__(self, "properties", MappingProxyType(dict(self.properties)))
+            object.__setattr__(
+                self, "properties", MappingProxyType(dict(self.properties))
+            )
+
+    def __reduce__(self) -> tuple:
+        return type(self), tuple(
+            dict(self.properties)
+            if item.name == "properties" and self.properties is not None
+            else getattr(self, item.name)
+            for item in fields(self)
+        )

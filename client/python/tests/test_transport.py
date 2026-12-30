@@ -726,7 +726,7 @@ def test_dns_retry_stops_when_request_succeeds():
         (requests.exceptions.SSLError("TEST_ONLY_TOKEN"), 1),
     ],
 )
-def test_connection_timeout_retries_and_certificate_failure_does_not(failure, attempts):
+def test_connection_timeout_retries_and_tls_failure_does_not(failure, attempts):
     with requests.Session() as session:
         session.send = Mock(side_effect=failure)
         sleep = Mock()
@@ -741,6 +741,8 @@ def test_connection_timeout_retries_and_certificate_failure_does_not(failure, at
         assert caught.value.code == "NETWORK_ERROR"
         assert caught.value.http_status is None
         assert "TEST_ONLY_TOKEN" not in str(caught.value)
+        if isinstance(failure, requests.exceptions.SSLError):
+            assert str(caught.value) == "OpenSharing TLS connection failed."
         assert session.send.call_count == attempts
         assert sleep.call_args_list == [call(1), call(2), call(4)][: attempts - 1]
 

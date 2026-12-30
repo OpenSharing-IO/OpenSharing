@@ -16,3 +16,6 @@ class OpenSharingError(Exception):
         self.field = field
         self.http_status = http_status
         self.server_error_code = server_error_code
+
+    def __reduce__(self) -> tuple:
+        return type(self), (self.code, self.message), self.__dict__

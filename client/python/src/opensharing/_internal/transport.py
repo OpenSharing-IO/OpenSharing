@@ -223,7 +223,7 @@ def _invalid_constant(value: str) -> None:
 
 def _network_kind(error: BaseException) -> str | None:
     if isinstance(error, requests.exceptions.SSLError):
-        return "certificate validation failed"
+        return "TLS connection failed"
     if isinstance(error, requests.exceptions.ConnectTimeout):
         return "connection timed out"
     pending, seen = [error], set()

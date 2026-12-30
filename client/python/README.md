@@ -37,6 +37,8 @@ Timeouts are integer seconds: connect defaults to 10, read inactivity to 120.
 Both accept values from 1 through 2147483.
 Invalid caller arguments raise `TypeError` or `ValueError`;
 profile and request failures use `OpenSharingError`.
+Shares and pages support copying and pickling while preserving immutable properties.
+Copied or pickled SDK errors retain their diagnostic fields.
 Profile syntax/validation failures use `INVALID_PROFILE`; file-access failures use `FILE_READ`.
 HTTP redirects surface as request errors; the profile must contain the final endpoint.
 Proxy configuration uses Requests' standard environment settings, including
