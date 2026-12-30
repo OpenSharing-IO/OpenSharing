@@ -11,8 +11,10 @@ when testing an installed Python wheel. The files are not SDK package data.
 | File | Expected result |
 | --- | --- |
 | `profiles/basic.json` | Accept a version-1 profile with no optional fields. |
+| `profiles/endpoints.json` | Accept underscore hosts and IPv6 authorities; preserve paths and port boundaries. Reject user information, queries, fragments, missing hosts, and invalid ports. |
 | `profiles/path-prefix.json` | Preserve `/Open//Sharing%2F`; remove the endpoint's trailing slashes; ignore `icebergEndpoint`. |
-| `profiles/expiration.json` | Parse expiration as the UTC instant `2026-12-31T12:00:00.123456Z`. |
+| `profiles/expiration.json` | Preserve the original expiration text and parse the UTC instant `2026-12-31T12:00:00.123456Z`. |
+| `profiles/expiration-fallback.json` | Accept null, legacy/unrecognized strings, and valid RFC 3339 leap seconds unsupported by native parsing, without a local expiry check; preserve strings unchanged. |
 | `profiles/duplicate-key.json` | Reject duplicate decoded keys as `INVALID_PROFILE`, including within an unknown nested field. |
 | `http/shares.json` | Preserve share order, all metadata, and the opaque continuation token; ignore unknown fields. |
 | `http/empty-page.json` | Return empty items and preserve the continuation token. |
@@ -23,4 +25,3 @@ when testing an installed Python wheel. The files are not SDK package data.
 | `transport/path-segments.json` | Append raw segments using UTF-8 percent encoding; only RFC 3986 unreserved characters stay literal. Preserve literal percent sequences as data. |
 
 These examples cover the listed behaviors, not a complete acceptance suite.
-Native tests own clocks, retry waits, thread scheduling, and library failures.

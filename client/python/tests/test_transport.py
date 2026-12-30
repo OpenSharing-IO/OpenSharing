@@ -691,7 +691,7 @@ def test_dns_failure_exhausts_retries_without_leaking_native_error():
 
 
 def test_dns_retry_stops_when_request_succeeds():
-    profile = Profile(1, "https://dns-test.invalid/open-sharing", "TEST_ONLY_TOKEN")
+    profile = Profile(1, "https://dns_test.invalid/open-sharing", "TEST_ONLY_TOKEN")
     with requests.Session() as session:
         response = requests.Response()
         response.status_code = 200

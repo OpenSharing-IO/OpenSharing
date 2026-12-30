@@ -32,16 +32,36 @@ jobs:
       python: ${{ steps.clients.outputs.python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Detect client modules
+        with:
+          fetch-depth: 0
+      - name: Select client jobs
         id: clients
         run: |
           python3 - <<'PY'
+          import json
           import os
+          import subprocess
           from pathlib import Path
+          changed = ()
+          shared = os.environ["GITHUB_EVENT_NAME"] != "pull_request"
+          if not shared:
+              event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+              base = event["pull_request"]["base"]["sha"]
+              changed = subprocess.check_output(
+                  ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}...HEAD"]
+              ).decode().split("\0")
+              shared = any(
+                  path.startswith(("server/", "client/test-fixtures/"))
+                  or path in ("LICENSE", ".github/workflows/client.yml")
+                  for path in changed
+              )
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               for language, manifest in {"java": "pom.xml", "python": "pyproject.toml"}.items():
                   present = Path("client", language, manifest).is_file()
-                  print(f"{language}={str(present).lower()}", file=output)
+                  selected = present and (
+                      shared or any(path.startswith(f"client/{language}/") for path in changed)
+                  )
+                  print(f"{language}={str(selected).lower()}", file=output)
           PY
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:

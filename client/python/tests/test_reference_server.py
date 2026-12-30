@@ -119,6 +119,7 @@ def test_invalid_page_token_retains_http_400(shared_assets):
 def test_invalid_bearer_token_retains_http_401(shared_assets):
     path, profile, _shares = shared_assets
     profile["bearerToken"] = "INVALID_TEST_TOKEN"
+    profile["expirationTime"] = "unrecognized"
     path.write_text(json.dumps(profile), encoding="utf-8")
     with OpenSharingClient.from_profile(path) as client:
         with pytest.raises(OpenSharingError) as unauthorized:
@@ -130,6 +131,15 @@ def test_invalid_bearer_token_retains_http_401(shared_assets):
 def test_retains_configured_endpoint_path_prefix(shared_assets):
     path, profile, shares = shared_assets
     assert urlsplit(profile["endpoint"]).path == PROTOCOL
+    with OpenSharingClient.from_profile(path) as client:
+        assert client.list_shares(PageRequest()).items == shares
+
+
+@pytest.mark.parametrize("value", ["2000-01-01", "2000-01-01T12:00Z", "unrecognized"])
+def test_unrecognized_expiration_leaves_authentication_to_server(shared_assets, value):
+    path, profile, shares = shared_assets
+    profile["expirationTime"] = value
+    path.write_text(json.dumps(profile), encoding="utf-8")
     with OpenSharingClient.from_profile(path) as client:
         assert client.list_shares(PageRequest()).items == shares
 

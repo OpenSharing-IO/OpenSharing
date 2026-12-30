@@ -9,3 +9,4 @@ class Profile:
     endpoint: str
     bearer_token: str = field(repr=False)
     expiration_time: datetime | None = None
+    expiration_time_text: str | None = field(default=None, repr=False)

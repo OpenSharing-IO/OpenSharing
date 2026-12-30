@@ -72,7 +72,7 @@ def _url(value: str, field: str) -> str:
     return value.rstrip("/")
 
 
-def _expiration(value: str) -> datetime:
+def _expiration(value: str) -> datetime | None:
     try:
         match = _TIMESTAMP.fullmatch(value)
         if match is None:
@@ -87,7 +87,7 @@ def _expiration(value: str) -> datetime:
             local + fraction + ("+00:00" if suffix == "Z" else suffix)
         )
     except ValueError:
-        raise _error("expirationTime", "Invalid expirationTime timestamp.") from None
+        return None
 
 
 def load_profile(path: str | PathLike[str]) -> Profile:
@@ -119,6 +119,6 @@ def load_profile(path: str | PathLike[str]) -> Profile:
         )
     endpoint = _url(_field(data, "endpoint", str, required=True), "endpoint")
     token = _field(data, "bearerToken", str, required=True)
-    expiration = _field(data, "expirationTime", str)
-    expiration = _expiration(expiration) if expiration is not None else None
-    return Profile(version, endpoint, token, expiration)
+    expiration_text = _field(data, "expirationTime", str)
+    expiration = _expiration(expiration_text) if expiration_text is not None else None
+    return Profile(version, endpoint, token, expiration, expiration_text)

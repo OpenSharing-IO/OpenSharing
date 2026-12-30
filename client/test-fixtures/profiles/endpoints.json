@@ -1,0 +1,23 @@
+{
+  "valid": [
+    "https://my_host.example.com",
+    "http://my_host.example.com:8080/Open//Sharing%2F///",
+    "http://my_host.example.com:0/open-sharing",
+    "https://my_host.example.com:65535/",
+    "http://[::1]:8080/open-sharing",
+    "https://[2001:db8::1]/open-sharing"
+  ],
+  "invalid": [
+    "https://user:TEST_ONLY_TOKEN@my_host.example.com",
+    "https://user@my_host.example.com",
+    "https://my_host.example.com?",
+    "https://my_host.example.com#",
+    "https://my_host.example.com?q=value",
+    "https://my_host.example.com#fragment",
+    "https://my_host.example.com:65536",
+    "https://my_host.example.com:-1",
+    "https://my_host.example.com:+80",
+    "https://my_host.example.com:abc",
+    "https://:8080/open-sharing"
+  ]
+}

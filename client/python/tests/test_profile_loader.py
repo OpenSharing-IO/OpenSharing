@@ -77,6 +77,19 @@ def test_invalid_urls_are_safe(profile_file, value):
     )
 
 
+def test_shared_endpoint_fixtures(profile_file, shared_fixtures):
+    cases = json.loads((shared_fixtures / "profiles/endpoints.json").read_text())
+    for value in cases["valid"]:
+        assert load_profile(profile_file(endpoint=value)).endpoint == value.rstrip("/")
+    for value in cases["invalid"]:
+        assert_error(
+            profile_file(endpoint=value),
+            "INVALID_PROFILE",
+            "endpoint",
+            "Invalid URL for profile field: endpoint.",
+        )
+
+
 @pytest.mark.parametrize(
     "value, expected",
     [
@@ -106,7 +119,9 @@ def test_truncates_excess_fraction_and_preserves_offset_equivalence(profile_file
         f"2026-12-31T12:00:00.{digits}Z",
         f"2026-12-31T14:00:00.{digits}+02:00",
     ]:
-        assert load_profile(profile_file(expirationTime=value)).expiration_time == expected
+        profile = load_profile(profile_file(expirationTime=value))
+        assert profile.expiration_time == expected
+        assert profile.expiration_time_text == value
 
 
 @pytest.mark.parametrize(
@@ -121,29 +136,14 @@ def test_compares_offsets_without_calendar_overflow(profile_file, value, boundar
     assert (expiration < boundary) is before
 
 
-@pytest.mark.parametrize(
-    "value",
-    [
-        "invalid",
-        "2026-12-31T12:00:00",
-        "2026-02-30T12:00:00Z",
-        "2026-12-31T12:00:00+0200",
-        "2026-12-31T12:00Z",
-        "2026-12-31",
-        "2026-12-31T12:00:00.Z",
-        "2026-12-31t12:00:00z",
-        "2026-12-31T24:00:00Z",
-        "2026-12-31T12:00:00+24:00",
-        "2026-12-31T12:00:00+01:60",
-    ],
-)
-def test_invalid_expiration(profile_file, value):
-    assert_error(
-        profile_file(expirationTime=value),
-        "INVALID_PROFILE",
-        "expirationTime",
-        "Invalid expirationTime timestamp.",
-    )
+def test_unrecognized_expiration_skips_local_check_and_preserves_text(
+    profile_file, shared_fixtures
+):
+    values = json.loads((shared_fixtures / "profiles/expiration-fallback.json").read_text())
+    for value in values:
+        profile = load_profile(profile_file(expirationTime=value))
+        assert profile.expiration_time is None, value
+        assert profile.expiration_time_text == value
 
 
 @pytest.mark.parametrize(
@@ -322,6 +322,7 @@ def test_permission_denied_retains_cause(profile_file):
                 "https://provider.example/open-sharing",
                 "TEST_ONLY_TOKEN",
                 datetime(2026, 12, 31, 12, microsecond=123456, tzinfo=timezone.utc),
+                "2026-12-31T14:00:00.123456+02:00",
             ),
         ),
     ],
