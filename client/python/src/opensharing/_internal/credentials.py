@@ -37,6 +37,8 @@ def decode_credentials(data: object) -> TemporaryCredentials:
             raise invalid_response()
         if endpoint is not None and (region is None or path_style is None):
             raise invalid_response()
+        if endpoint is None and path_style is not None:
+            raise invalid_response()
         aws = AwsTempCredentials(
             required_string(block, "accessKeyId"),
             required_string(block, "secretAccessKey"),

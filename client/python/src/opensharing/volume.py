@@ -8,4 +8,7 @@ class VolumeClient(ABC):
 
     @abstractmethod
     def generate_temporary_volume_credentials(self) -> TemporaryCredentials:
-        """Return temporary storage access information for this volume."""
+        """Request fresh credentials with a bodyless POST using the parent's retries.
+
+        Requires an open parent; no caching. A lost response may cause duplicate issuance.
+        """

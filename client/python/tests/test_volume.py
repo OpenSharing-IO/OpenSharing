@@ -29,6 +29,16 @@ EXPECTED = {
             "TEST_SECRET_ACCESS", "TEST_SECRET_KEY", "TEST_SECRET_SESSION"
         ),
     ),
+    "AWS_REGION": TemporaryCredentials(
+        "s3://bucket/root/",
+        1900000000123,
+        aws_temp_credentials=AwsTempCredentials(
+            "TEST_SECRET_ACCESS",
+            "TEST_SECRET_KEY",
+            "TEST_SECRET_SESSION",
+            s3_region="us-west-2",
+        ),
+    ),
     "S3_COMPAT": TemporaryCredentials(
         "s3://bucket/root/",
         2**63 - 1,

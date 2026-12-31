@@ -66,7 +66,10 @@ class OpenSharingClient(ABC):
 
     @abstractmethod
     def volume(self, volume: Volume) -> VolumeClient:
-        """Return a volume facade using this client's transport and lifecycle."""
+        """Return a facade sharing this client's transport and lifecycle, without HTTP.
+
+        Reject None, empty, "." and ".." share/schema/name values; closed clients raise RuntimeError.
+        """
 
     @abstractmethod
     def close(self) -> None:
