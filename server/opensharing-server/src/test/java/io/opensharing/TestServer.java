@@ -12,11 +12,13 @@ import com.linecorp.armeria.common.MediaType;
 import com.linecorp.armeria.common.RequestHeaders;
 import com.linecorp.armeria.common.RequestHeadersBuilder;
 import com.linecorp.armeria.common.ResponseHeaders;
+import io.opensharing.catalog.CatalogConnector;
 import io.opensharing.config.ServerProperties;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.ServerSocket;
 import java.util.Properties;
+import java.util.function.UnaryOperator;
 
 /** A standalone server on a free port, and a client that calls it as a provider. */
 public final class TestServer implements AutoCloseable {
@@ -38,12 +40,22 @@ public final class TestServer implements AutoCloseable {
 
   /** Starts with {@code overrides} on top of {@code server.properties}, like {@link #start()}. */
   public static TestServer start(Properties overrides) {
+    return start(overrides, UnaryOperator.identity());
+  }
+
+  /**
+   * Starts like {@link #start(Properties)}, serving the catalog {@code catalog} makes of the
+   * configured one, such as one that wraps it to fail a call.
+   */
+  public static TestServer start(Properties overrides, UnaryOperator<CatalogConnector> catalog) {
     int port = freePort();
     Properties props = new Properties();
     props.putAll(overrides);
     props.setProperty("server.port", Integer.toString(port));
     props.setProperty("server.public-url", "http://127.0.0.1:" + port);
-    return new TestServer(OpenSharingServer.start(new ServerProperties(props)));
+    ServerProperties properties = new ServerProperties(props);
+    return new TestServer(
+        OpenSharingServer.start(properties, catalog.apply(OpenSharingServer.catalog(properties))));
   }
 
   private static int freePort() {
