@@ -24,6 +24,7 @@ import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.UnsupportedAssetTypeException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -42,6 +43,11 @@ import org.slf4j.LoggerFactory;
  * role can only read: Polaris vends credentials that can write to a token whose roles may write,
  * and the connector can't see the role's grants, so the role must hold neither {@code
  * TABLE_WRITE_DATA} nor {@code CATALOG_MANAGE_CONTENT}.
+ *
+ * <p>Polaris has no sharing privileges, so each maps to membership in the principal role
+ * configured for it, and a privilege with no role is held by no one. An admin of the catalog is a
+ * member of the configured admin role, who may transfer ownership but holds no privilege through
+ * it: an admin who needs one can grant themselves its role in Polaris.
  */
 public final class PolarisCatalogConnector implements CatalogConnector {
 
@@ -76,22 +82,48 @@ public final class PolarisCatalogConnector implements CatalogConnector {
   /** The scope of a token of all of its principal's roles. */
   private static final String ALL_ROLES = "PRINCIPAL_ROLE:ALL";
 
+  /**
+   * How Polaris's token endpoint refuses to exchange a token for what the token is, not for the
+   * scope asked for, with a 400 or 401: one that fails its checks or whose credentials were rotated
+   * ({@code invalid_client}), one minted without the credentials version an exchange needs ({@code
+   * invalid_grant}), or one whose principal is gone ({@code unauthorized_client}). None says
+   * anything about the role, so each fails authentication, as any 401 does.
+   */
+  private static final Set<String> TOKEN_NOT_ACCEPTED =
+      Set.of("invalid_client", "invalid_grant", "unauthorized_client");
+
+  /** How Polaris's token endpoint refuses a scope the token doesn't cover. */
+  private static final String INVALID_SCOPE = "invalid_scope";
+
   private final PolarisClient polaris;
   private final PolarisAccessToken serverToken;
   private final String providerRole;
+  private final Map<Privilege, String> roles;
+  private final String adminRole;
 
   /**
    * @param providerRole the principal role a provider's token may name instead of all of its
    *     principal's roles, or null to accept only a token of all of them
+   * @param roles the principal role that grants each sharing privilege; a privilege without one is
+   *     held by no one
+   * @param adminRole the principal role whose members are admins of the catalog
    */
   PolarisCatalogConnector(
-      PolarisClient polaris, PolarisAccessToken serverToken, String providerRole) {
+      PolarisClient polaris,
+      PolarisAccessToken serverToken,
+      String providerRole,
+      Map<Privilege, String> roles,
+      String adminRole) {
     if (providerRole != null) {
       requireOneRole(providerRole, "the Polaris provider role");
     }
+    roles.forEach((privilege, role) -> requireOneRole(role, "the Polaris role for " + privilege));
+    requireOneRole(adminRole, "the Polaris admin role");
     this.polaris = polaris;
     this.serverToken = serverToken;
     this.providerRole = providerRole;
+    this.roles = Map.copyOf(roles);
+    this.adminRole = adminRole;
   }
 
   /**
@@ -201,11 +233,25 @@ public final class PolarisCatalogConnector implements CatalogConnector {
 
   /**
    * The provider whose Polaris token {@code auth} carries, as Polaris knows them: their principal's
-   * id and name. Polaris must accept the token, which must carry all of its principal's roles or
-   * name the provider role: what a provider does to what they own checks no role, so a token
-   * narrowed to other roles, such as one handed to a job, would otherwise act as its owner in full.
-   * Polaris has no sharing privileges, and none maps to a principal role yet, so every privilege is
-   * refused and no provider is an admin.
+   * id and name, and whether they're an admin of the catalog, a member of the admin role. Polaris
+   * must accept the token, which must carry all of its principal's roles or name the provider role:
+   * what a provider does to what they own checks no role, so a token narrowed to other roles, such
+   * as one handed to a job, would otherwise act as its owner in full.
+   *
+   * <p>A {@code privilege} maps to the principal role configured for it. A principal can't list its
+   * own roles in Polaris, but Polaris accepts a token scoped to a role only when its principal
+   * holds the role. So membership is checked by exchanging the provider's token for one scoped to
+   * the role, and trying it. Polaris exchanges a token only for a scope it already covers, so the
+   * provider's token must be issued with {@code PRINCIPAL_ROLE:ALL} or a scope that includes the
+   * role.
+   *
+   * <p>Polaris is asked on every call and nothing it says is reused, so a principal it no longer
+   * accepts, or a role revoked in it, is refused on the provider's next request. With no
+   * privilege, the token itself is tried. With one, the role checks stand in for that: Polaris
+   * exchanges only a token it accepts, of a principal it still has, and says when it won't, which
+   * fails authentication as it would without a privilege. A privilege with no role is refused
+   * once the token itself is tried. Whether the provider is an admin is asked only when something
+   * reads it, such as a transfer of ownership.
    */
   @Override
   public UserContext authorize(AuthContext auth, Privilege privilege) {
@@ -221,16 +267,64 @@ public final class PolarisCatalogConnector implements CatalogConnector {
                 () ->
                     new CatalogAuthenticationException(
                         "the bearer token is not one Polaris issued, which names its principal"));
-    if (!accepts(token)) {
+    String role = privilege == null ? null : roles.get(privilege);
+    // Checking a role tries the token too; with no role to check, it is tried on its own.
+    if (role == null && !accepts(token)) {
       throw new CatalogAuthenticationException("invalid bearer token");
     }
-    requireProviderScope(claims);
-    if (privilege != null) {
+    if (privilege != null && (role == null || !holds(token, claims, role))) {
       throw new CatalogAuthorizationException(
           "user '" + claims.principalName() + "' does not hold " + privilege);
     }
-    return new UserContext(
-        Long.toString(claims.principalId()), token, claims.principalName(), false);
+    requireProviderScope(claims);
+    String userId = Long.toString(claims.principalId());
+    return UserContext.withAdminCheck(
+        userId, token, claims.principalName(), () -> holds(token, claims, adminRole));
+  }
+
+  /**
+   * Whether the principal {@code claims} names, whose token is {@code token}, holds {@code role}:
+   * whether Polaris accepts {@code token} exchanged for one scoped to the role, of that same
+   * principal. The exchanged token must be scoped to that role alone, since a token scoped to all
+   * of a principal's roles would be accepted for anyone, which is why the constructor refuses
+   * {@code ALL} as a role.
+   */
+  private boolean holds(String token, PolarisTokenClaims claims, String role) {
+    String scope = scopeOf(role);
+    String scoped;
+    try {
+      scoped = polaris.exchange(token, scope);
+    } catch (PolarisException refused) {
+      int status = refused.status();
+      String error = refused.errorType();
+      if (status == 401 || (status == 400 && error != null && TOKEN_NOT_ACCEPTED.contains(error))) {
+        throw new CatalogAuthenticationException("invalid bearer token");
+      }
+      // Only these say the token can't be scoped to the role, each named by Polaris itself. Any
+      // other refusal is a failure, as of a Polaris that doesn't allow token exchange or a proxy
+      // blocking the endpoint, which taking it as the role not held would hide.
+      if ((status == 403 && FORBIDDEN.equals(error))
+          || (status == 400 && INVALID_SCOPE.equals(error))) {
+        log.debug("Polaris refused to exchange a provider's token for {}: {}", scope, error);
+        return false;
+      }
+      throw refused;
+    }
+    boolean asAsked =
+        PolarisTokenClaims.of(scoped)
+            .map(
+                exchanged ->
+                    scope.equals(exchanged.scope())
+                        && exchanged.principalId() == claims.principalId())
+            .orElse(false);
+    if (!asAsked) {
+      log.warn(
+          "Polaris answered an exchange for {} with a token of another scope or principal; the"
+              + " role is taken as not held",
+          scope);
+      return false;
+    }
+    return accepts(scoped);
   }
 
   /**
