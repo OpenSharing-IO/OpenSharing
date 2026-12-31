@@ -6,7 +6,9 @@ import io.opensharing.client.PageRequest;
 import io.opensharing.client.Schema;
 import io.opensharing.client.Share;
 import io.opensharing.client.Table;
+import io.opensharing.client.TemporaryCredentials;
 import io.opensharing.client.Volume;
+import io.opensharing.client.volume.VolumeClient;
 import java.nio.file.Files;
 import java.util.List;
 
@@ -49,6 +51,14 @@ public final class ClientPackagingSmoke {
               != 1) {
         throw new AssertionError("Asset discovery must use the public contract.");
       }
+      Volume volume = (Volume) client.getAsset(AssetType.VOLUME, "shared", "raw", "orders");
+      if (!client
+          .volume(volume)
+          .generateTemporaryVolumeCredentials()
+          .location()
+          .equals(volume.storageLocation())) {
+        throw new AssertionError("Volume access must support independent client implementations.");
+      }
       return client.listShares(PageRequest.builder().build()).items().stream()
           .map(Share::name)
           .toList();
@@ -90,6 +100,18 @@ public final class ClientPackagingSmoke {
     @Override
     public Page<Asset> listAllAssets(AssetType type, String share, PageRequest pageRequest) {
       return listAssets(type, share, "raw", pageRequest);
+    }
+
+    @Override
+    public VolumeClient volume(Volume volume) {
+      return () ->
+          new TemporaryCredentials(
+              volume.storageLocation(),
+              null,
+              new TemporaryCredentials.AzureUserDelegationSas("TEST_SECRET_SAS"),
+              null,
+              null,
+              0);
     }
 
     @Override

@@ -1,8 +1,10 @@
 package io.opensharing.client;
 
+import io.opensharing.client.internal.CredentialResponses;
 import io.opensharing.client.internal.DiscoveryResponses;
 import io.opensharing.client.internal.ProfileLoader;
 import io.opensharing.client.internal.Transport;
+import io.opensharing.client.volume.VolumeClient;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -82,6 +84,28 @@ final class RestOpenSharingClient implements OpenSharingClient {
         List.of("shares", share, "schemas", schema, collection, name),
         Map.of(),
         data -> DiscoveryResponses.asset(type, data));
+  }
+
+  @Override
+  public VolumeClient volume(Volume volume) {
+    Objects.requireNonNull(volume, "volume must not be null.");
+    validateName(volume.share(), "share");
+    validateName(volume.schema(), "schema");
+    validateName(volume.name(), "name");
+    requireOpen();
+    var path =
+        List.of(
+            "shares",
+            volume.share(),
+            "schemas",
+            volume.schema(),
+            "volumes",
+            volume.name(),
+            "temporary-volume-credentials");
+    return () -> {
+      requireOpen();
+      return transport.post(path, CredentialResponses::decode);
+    };
   }
 
   private static String collection(AssetType type) {

@@ -1,5 +1,6 @@
 package io.opensharing.client;
 
+import io.opensharing.client.volume.VolumeClient;
 import java.nio.file.Path;
 
 /** Recipient discovery contract. Construct the REST client with {@link #fromProfile(Path)}. */
@@ -43,6 +44,12 @@ public interface OpenSharingClient extends AutoCloseable {
    * Missing or inaccessible assets raise {@link OpenSharingException} with server status and code.
    */
   Asset getAsset(AssetType type, String share, String schema, String name);
+
+  /**
+   * Returns a facade without HTTP; rejects null, empty, "." and ".." share/schema/name values.
+   * The facade shares this client's transport/lifecycle; closed clients raise {@link IllegalStateException}.
+   */
+  VolumeClient volume(Volume volume);
 
   /** Call after all operations finish; do not overlap calls to close. */
   @Override

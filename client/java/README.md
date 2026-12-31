@@ -2,7 +2,7 @@
 
 Java 17, Maven 3.9+. Public types are in `io.opensharing.client`.
 Supports profile-based initialization, share lookup, one-page discovery of shares,
-schemas, tables, and volumes, and close for issue [#253].
+schemas, tables, and volumes, temporary volume credentials, and close for issue [#253].
 Implement the public `OpenSharingClient` interface to supply a test double;
 `fromProfile` creates the REST implementation.
 This API is unreleased. Independent implementations must implement new abstract
@@ -31,7 +31,23 @@ or `listAllAssets(AssetType.VOLUME, "sales", pageRequest)`. Both return one
 `getAsset(type, share, schema, name)` returns a `Table` or `Volume` directly.
 Table metadata preserves formats, access modes, locations, and identifiers;
 Volume includes its storage location. Omitted optional fields remain null.
-These operations retrieve metadata; credential vending and storage reads are separate.
+
+Obtain temporary volume credentials from a discovered `Volume`:
+
+```java
+try (var client = OpenSharingClient.fromProfile(Path.of("recipient.share"))) {
+  var volume = (Volume) client.getAsset(AssetType.VOLUME, "sales", "raw", "images");
+  var credentials = client.volume(volume).generateTemporaryVolumeCredentials();
+  // Pass the location and provider credentials to your storage integration.
+}
+```
+
+The volume facade shares the parent's authentication, transport, and lifecycle.
+Every credential call requests a fresh set; the integration handles storage reads,
+caching, and refresh using `expirationTime()` (epoch milliseconds). Credential POSTs
+use the same bounded retries as discovery GETs: up to four attempts with 1/2/4-second
+waits for HTTP 429/5xx and eligible network failures. A lost response can cause another
+credential set to be issued. Credential objects redact their string representations.
 
 Initialization validates the local profile and creates a reusable HTTP client without connecting.
 Requests may run concurrently. Finish all operations before calling `close()` or
