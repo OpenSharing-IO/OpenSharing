@@ -1,5 +1,5 @@
 from .errors import OpenSharingError
-from .models import Page, PageRequest, Share
+from .models import Page, PageRequest, Schema, Share
 from .options import ClientOptions
 
 __all__ = [
@@ -8,6 +8,7 @@ __all__ = [
     "OpenSharingError",
     "Page",
     "PageRequest",
+    "Schema",
     "Share",
 ]
 from .client import OpenSharingClient

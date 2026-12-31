@@ -12,6 +12,7 @@ from opensharing import (
     OpenSharingError,
     Page,
     PageRequest,
+    Schema,
     Share,
 )
 from opensharing._internal.transport import Transport
@@ -45,7 +46,9 @@ def configured_client(shared_fixtures, monkeypatch):
         real_close()
 
 
-def test_creation_allocates_http_without_sending_and_unused_close_releases_it(configured_client):
+def test_creation_allocates_http_without_sending_and_unused_close_releases_it(
+    configured_client,
+):
     client, session, factory = configured_client
     assert isinstance(client, OpenSharingClient)
     factory.assert_called_once_with()
@@ -66,7 +69,9 @@ def test_wrong_options_precede_file_io(tmp_path):
         OpenSharingClient.from_profile(tmp_path / "missing.share", options={})
 
 
-def test_failed_close_keeps_client_closed_and_explicit_close_retries_cleanup(configured_client):
+def test_failed_close_keeps_client_closed_and_explicit_close_retries_cleanup(
+    configured_client,
+):
     client, session, factory = configured_client
     session.close.side_effect = [OSError("TEST_ONLY_TOKEN"), DEFAULT]
     client.list_shares(PageRequest())
@@ -125,12 +130,16 @@ def test_context_keeps_primary_failure(configured_client, block_fails, close_fai
         (PageRequest(max_results=-1, page_token=123), ValueError, "max_results"),
     ],
 )
+@pytest.mark.parametrize("schemas", [False, True])
 def test_invalid_page_arguments_precede_transport(
-    configured_client, page_request, error, argument
+    configured_client, page_request, error, argument, schemas
 ):
     client, session, factory = configured_client
     with pytest.raises(error, match=argument):
-        client.list_shares(page_request)
+        if schemas:
+            client.list_schemas("sales", page_request)
+        else:
+            client.list_shares(page_request)
     factory.assert_called_once_with()
     session.send.assert_not_called()
 
@@ -145,15 +154,23 @@ def test_invalid_page_arguments_precede_transport(
         (2147483647, "a%2Bb", {"maxResults": ["2147483647"], "pageToken": ["a%2Bb"]}),
     ],
 )
+@pytest.mark.parametrize("schemas", [False, True])
 def test_one_page_request_preserves_pagination(
-    configured_client, size, token, expected
+    configured_client, size, token, expected, schemas
 ):
     client, session, factory = configured_client
-    result = client.list_shares(PageRequest(max_results=size, page_token=token))
+    page_request = PageRequest(max_results=size, page_token=token)
+    result = (
+        client.list_schemas("Sales", page_request)
+        if schemas
+        else client.list_shares(page_request)
+    )
     assert result.items == ()
     sent = session.send.call_args.args[0]
     assert sent.method == "GET"
-    assert urlsplit(sent.url).path == "/open-sharing/shares"
+    assert urlsplit(sent.url).path == "/open-sharing/shares" + (
+        "/Sales/schemas" if schemas else ""
+    )
     assert parse_qs(urlsplit(sent.url).query) == expected
     assert sent.headers["Authorization"] == "Bearer TEST_ONLY_TOKEN"
     assert sent.body is None
@@ -186,7 +203,9 @@ def test_one_page_request_preserves_pagination(
         ("optional-nulls.json", Page([Share("public")])),
     ],
 )
-def test_shared_response_fixtures(configured_client, shared_fixtures, fixture, expected):
+def test_shared_response_fixtures(
+    configured_client, shared_fixtures, fixture, expected
+):
     client, session, factory = configured_client
     result = response(None)
     result._content = (shared_fixtures / "http" / fixture).read_bytes()
@@ -254,14 +273,166 @@ def test_empty_pages_normalize_missing_and_null_values(configured_client, data, 
     client, session, _ = configured_client
     session.send.return_value = response(data)
     assert client.list_shares(PageRequest()) == Page([], token)
+    assert client.list_schemas("sales", PageRequest()) == Page([], token)
+    assert session.send.call_count == 2
+    assert session.send.return_value.close.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "operation,fixture,expected",
+    [
+        (
+            "getShare",
+            "get-share.json",
+            Share(
+                "sales",
+                "opaque-id",
+                "Sales Δ",
+                "Shared data",
+                {"team": "research", "region": "EU"},
+            ),
+        ),
+        (
+            "listSchemas",
+            "schemas.json",
+            Page([Schema(" raw Δ ", " Sales "), Schema("public", "sales")], "a+b /?&="),
+        ),
+    ],
+)
+def test_navigation_preserves_complete_values(
+    configured_client, shared_fixtures, operation, fixture, expected
+):
+    client, session, _ = configured_client
+    result = response(json.loads((shared_fixtures / "http" / fixture).read_text()))
+    session.send.return_value = result
+    assert navigation(client, operation) == expected
+    session.send.assert_called_once()
+    result.close.assert_called_once_with()
+
+
+def test_get_share_reuses_optional_null_handling(configured_client, shared_fixtures):
+    client, session, _ = configured_client
+    item = json.loads((shared_fixtures / "http/optional-nulls.json").read_text())[
+        "items"
+    ][0]
+    session.send.return_value = response({"share": item})
+    assert client.get_share("public") == Share("public")
+
+
+@pytest.mark.parametrize("operation", ["getShare", "listSchemas"])
+def test_navigation_encodes_raw_names_and_uses_one_request(
+    configured_client, shared_fixtures, operation
+):
+    client, session, _ = configured_client
+    fixture = json.loads((shared_fixtures / "transport/path-segments.json").read_text())
+    session.send.return_value = response(
+        {"share": {"name": "returned"}}
+        if operation == "getShare"
+        else {"items": [{"name": "raw", "share": "returned"}]}
+    )
+    expected = (
+        Share("returned")
+        if operation == "getShare"
+        else Page([Schema("raw", "returned")])
+    )
+    for name, encoded in zip(
+        fixture["segments"], fixture["encodedPath"].lstrip("/").split("/")
+    ):
+        session.send.reset_mock()
+        assert navigation(client, operation, name) == expected
+        sent = session.send.call_args.args[0]
+        assert sent.method == "GET"
+        assert urlsplit(sent.url).path == "/open-sharing/shares/" + encoded + (
+            "/schemas" if operation == "listSchemas" else ""
+        )
+        assert not urlsplit(sent.url).query
+        assert sent.body is None
+        assert sent.headers["Authorization"] == "Bearer TEST_ONLY_TOKEN"
+        session.send.assert_called_once()
+
+
+@pytest.mark.parametrize("operation", ["getShare", "listSchemas"])
+@pytest.mark.parametrize(
+    "name,error",
+    [
+        (None, TypeError),
+        (123, TypeError),
+        (False, TypeError),
+        ("", ValueError),
+        (".", ValueError),
+        ("..", ValueError),
+    ],
+)
+def test_navigation_rejects_invalid_names_before_dispatch(
+    configured_client, operation, name, error
+):
+    client, session, _ = configured_client
+    with pytest.raises(error, match="share"):
+        navigation(client, operation, name)
+    session.send.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["getShare", "listSchemas"])
+def test_navigation_validates_arguments_before_closed_check(
+    configured_client, operation
+):
+    client, session, _ = configured_client
+    client.close()
+    with pytest.raises(ValueError, match="share"):
+        navigation(client, operation, ".")
+    with pytest.raises(RuntimeError, match="closed"):
+        navigation(client, operation)
+    session.send.assert_not_called()
+
+
+def test_schema_listing_validates_share_before_page_request(configured_client):
+    client, session, _ = configured_client
+    with pytest.raises(ValueError, match="share"):
+        client.list_schemas(".", None)
+    session.send.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "operation,data",
+    [
+        (operation, body)
+        for operation, bodies in json.loads(
+            (
+                Path(__file__).resolve().parents[2]
+                / "test-fixtures/http/invalid-navigation-responses.json"
+            ).read_text()
+        ).items()
+        for body in bodies
+    ],
+)
+def test_malformed_navigation_responses_are_not_retried(
+    configured_client, operation, data
+):
+    client, session, _ = configured_client
+    session.send.return_value = response(data)
+    with pytest.raises(OpenSharingError) as caught:
+        navigation(client, operation)
+    assert caught.value.code == "INVALID_RESPONSE"
+    assert caught.value.http_status == 200
+    assert caught.value.__cause__ is None
+    assert "TEST_ONLY_TOKEN" not in str(caught.value)
     session.send.assert_called_once()
     session.send.return_value.close.assert_called_once_with()
+
+
+def navigation(client, operation, share="Sales"):
+    if operation == "getShare":
+        return client.get_share(share)
+    return client.list_schemas(share, PageRequest())
 
 
 @pytest.mark.parametrize(
     "data",
     json.loads(
-        (Path(__file__).resolve().parents[2] / "test-fixtures/http/invalid-share-responses.json").read_text()
+        (
+            Path(__file__).resolve().parents[2]
+            / "test-fixtures/http/invalid-share-responses.json"
+        ).read_text()
     ),
 )
 def test_invalid_share_response_is_not_retried(configured_client, data):

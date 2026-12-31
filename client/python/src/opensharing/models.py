@@ -43,3 +43,9 @@ class Share:
             else getattr(self, item.name)
             for item in fields(self)
         )
+
+
+@dataclass(frozen=True, slots=True)
+class Schema:
+    name: str
+    share: str
