@@ -16,7 +16,7 @@ A profile file is a JSON file that contains the information for a recipient to a
 | endpoint                | The url of the sharing server.                                                                                                                                                                                                                                                                                               | [required] |
 | icebergEndpoint         | The url of the sharing server's Iceberg REST catalog endpoint. If provided, it must be `{endpoint}/iceberg`.                                                                                                                                                                                                                 | [optional] |
 | bearerToken             | The [bearer token](https://tools.ietf.org/html/rfc6750) to access the server.                                                                                                                                                                                                                                                | [required] |
-| expirationTime          | The bearer token's expiration time. See [Profile expiration](#profile-expiration) for its format and client compatibility rules. | [optional] |
+| expirationTime          | The bearer token's expiration time. If omitted, clients treat the token as non-expiring. See [Profile expiration](#profile-expiration) for its format and client compatibility rules. | [optional] |
 
 Example:
 
