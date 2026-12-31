@@ -1,0 +1,22 @@
+{
+  "items": [
+    {
+      "name": "images",
+      "share": "Sales",
+      "schema": " raw ",
+      "shareId": "share-id",
+      "id": "volume-id",
+      "storageLocation": "s3://bucket/images/",
+      "unknown": [
+        1
+      ]
+    },
+    {
+      "name": "minimal",
+      "share": "sales",
+      "schema": "raw",
+      "storageLocation": "file:///tmp/volume"
+    }
+  ],
+  "nextPageToken": "a+b /?&="
+}

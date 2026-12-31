@@ -32,23 +32,70 @@ final class RestOpenSharingClient implements OpenSharingClient {
 
   @Override
   public Share getShare(String share) {
-    validateShare(share);
+    validateName(share, "share");
     requireOpen();
     return transport.get(List.of("shares", share), Map.of(), DiscoveryResponses::share);
   }
 
   @Override
   public Page<Schema> listSchemas(String share, PageRequest pageRequest) {
-    validateShare(share);
+    validateName(share, "share");
     Map<String, String> query = pageQuery(pageRequest);
     requireOpen();
     return transport.get(List.of("shares", share, "schemas"), query, DiscoveryResponses::schemas);
   }
 
-  private static void validateShare(String share) {
-    Objects.requireNonNull(share, "share must not be null.");
-    if (share.isEmpty() || share.equals(".") || share.equals("..")) {
-      throw new IllegalArgumentException("share must not be empty, '.' or '..'.");
+  @Override
+  public Page<Asset> listAssets(
+      AssetType type, String share, String schema, PageRequest pageRequest) {
+    String collection = collection(type);
+    validateName(share, "share");
+    validateName(schema, "schema");
+    Map<String, String> query = pageQuery(pageRequest);
+    requireOpen();
+    return transport.get(
+        List.of("shares", share, "schemas", schema, collection),
+        query,
+        data -> DiscoveryResponses.assets(type, data));
+  }
+
+  @Override
+  public Page<Asset> listAllAssets(AssetType type, String share, PageRequest pageRequest) {
+    String collection = collection(type);
+    validateName(share, "share");
+    Map<String, String> query = pageQuery(pageRequest);
+    requireOpen();
+    return transport.get(
+        List.of("shares", share, "all-" + collection),
+        query,
+        data -> DiscoveryResponses.assets(type, data));
+  }
+
+  @Override
+  public Asset getAsset(AssetType type, String share, String schema, String name) {
+    String collection = collection(type);
+    validateName(share, "share");
+    validateName(schema, "schema");
+    validateName(name, "name");
+    requireOpen();
+    return transport.get(
+        List.of("shares", share, "schemas", schema, collection, name),
+        Map.of(),
+        data -> DiscoveryResponses.asset(type, data));
+  }
+
+  private static String collection(AssetType type) {
+    Objects.requireNonNull(type, "type must not be null.");
+    return switch (type) {
+      case TABLE -> "tables";
+      case VOLUME -> "volumes";
+    };
+  }
+
+  private static void validateName(String value, String argument) {
+    Objects.requireNonNull(value, argument + " must not be null.");
+    if (value.isEmpty() || value.equals(".") || value.equals("..")) {
+      throw new IllegalArgumentException(argument + " must not be empty, '.' or '..'.");
     }
   }
 

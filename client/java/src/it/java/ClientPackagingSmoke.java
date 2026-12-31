@@ -1,8 +1,12 @@
+import io.opensharing.client.Asset;
+import io.opensharing.client.AssetType;
 import io.opensharing.client.OpenSharingClient;
 import io.opensharing.client.Page;
 import io.opensharing.client.PageRequest;
 import io.opensharing.client.Schema;
 import io.opensharing.client.Share;
+import io.opensharing.client.Table;
+import io.opensharing.client.Volume;
 import java.nio.file.Files;
 import java.util.List;
 
@@ -32,6 +36,19 @@ public final class ClientPackagingSmoke {
       if (!schemas.items().equals(List.of(new Schema("raw", "shared")))) {
         throw new AssertionError("Navigation must support independent client implementations.");
       }
+      if (!(client.getAsset(AssetType.TABLE, "shared", "raw", "orders") instanceof Table)
+          || !(client
+                  .listAssets(AssetType.VOLUME, "shared", "raw", PageRequest.builder().build())
+                  .items()
+                  .get(0)
+              instanceof Volume)
+          || client
+                  .listAllAssets(AssetType.TABLE, "shared", PageRequest.builder().build())
+                  .items()
+                  .size()
+              != 1) {
+        throw new AssertionError("Asset discovery must use the public contract.");
+      }
       return client.listShares(PageRequest.builder().build()).items().stream()
           .map(Share::name)
           .toList();
@@ -54,6 +71,25 @@ public final class ClientPackagingSmoke {
     @Override
     public Page<Schema> listSchemas(String share, PageRequest pageRequest) {
       return new Page<>(List.of(new Schema("raw", share)), null);
+    }
+
+    @Override
+    public Asset getAsset(AssetType type, String share, String schema, String name) {
+      return switch (type) {
+        case TABLE -> new Table(name, share, schema, null, null, null, null, null, null);
+        case VOLUME -> new Volume(name, share, schema, "file:///tmp/shared", null, null);
+      };
+    }
+
+    @Override
+    public Page<Asset> listAssets(
+        AssetType type, String share, String schema, PageRequest pageRequest) {
+      return new Page<>(List.of(getAsset(type, share, schema, "orders")), null);
+    }
+
+    @Override
+    public Page<Asset> listAllAssets(AssetType type, String share, PageRequest pageRequest) {
+      return listAssets(type, share, "raw", pageRequest);
     }
 
     @Override

@@ -1,0 +1,9 @@
+[
+  {"type":"TABLE","source":"main.sales.customers","schema":"other","name":"customers","location":"s3://test/main.sales.customers/","accessModes":["url","dir"],"format":["delta"]},
+  {"type":"TABLE","source":"main.sales.orders","schema":"raw","name":"orders","location":"s3://test/main.sales.orders/","accessModes":["url","dir"],"format":["delta"]},
+  {"type":"TABLE","source":"main.lake.trips","schema":"raw","name":"trips","location":"s3://test/main.lake.trips/","accessModes":["dir"],"format":["iceberg"]},
+  {"type":"TABLE","source":"main.hr.employees","schema":"tableonly","name":"employees","location":"s3://test/main.hr.employees/","accessModes":["url","dir"],"format":["delta"]},
+  {"type":"VOLUME","source":"main.hr.documents","schema":"other","name":"documents","storageLocation":"s3://test/main.hr.documents/"},
+  {"type":"VOLUME","source":"main.sales.landing","schema":"raw","name":"landing","storageLocation":"s3://test/main.sales.landing/"},
+  {"type":"VOLUME","source":"main.sales.orders","schema":"raw","name":"orders","storageLocation":"s3://test/main.sales.orders-exports/"}
+]
