@@ -49,7 +49,19 @@ class OpenSharingServerTest {
 
     IllegalStateException unknown =
         assertThrows(IllegalStateException.class, () -> OpenSharingServer.catalog(properties));
-    assertEquals("unknown catalog.type 'glue'; this build ships 'local'", unknown.getMessage());
+    assertEquals(
+        "unknown catalog.type 'glue'; this build ships 'local' and 'polaris'",
+        unknown.getMessage());
+  }
+
+  @Test
+  void readsThePolarisCatalogsSettingsForAPolarisCatalog() {
+    ServerProperties properties = properties("catalog.type", "polaris");
+
+    IllegalArgumentException missing =
+        assertThrows(IllegalArgumentException.class, () -> OpenSharingServer.catalog(properties));
+    assertEquals(
+        "catalog.polaris.scope is required when catalog.type is polaris", missing.getMessage());
   }
 
   @Test

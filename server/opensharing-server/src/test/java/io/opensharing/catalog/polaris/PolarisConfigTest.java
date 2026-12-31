@@ -4,9 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.opensharing.auth.Privilege;
+import io.opensharing.catalog.polaris.FakePolaris.Reply;
+import io.opensharing.catalog.polaris.FakePolaris.Request;
 import io.opensharing.config.ServerProperties;
+import io.opensharing.exception.CatalogException;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +18,10 @@ import java.util.Properties;
 import org.junit.jupiter.api.Test;
 
 class PolarisConfigTest {
+
+  private static final String TOKEN_CHECK =
+      PolarisClient.MANAGEMENT_API + "/principal-roles/service_admin";
+  private static final String SERVICE_ADMIN = "PRINCIPAL_ROLE:service_admin";
 
   @Test
   void readsTheSettings() {
@@ -161,6 +169,158 @@ class PolarisConfigTest {
     String printed = PolarisConfig.from(properties()).toString();
 
     assertFalse(printed.contains("client-secret"), printed);
+  }
+
+  @Test
+  void startsAConnectorOncePolarisShowsItCanServeAsOne() {
+    try (FakePolaris polaris = new FakePolaris()) {
+      servePolaris(
+          polaris,
+          Reply.error(403, "ForbiddenException"),
+          Reply.error(401, "NotAuthorizedException"));
+
+      PolarisCatalogConnector connector = PolarisCatalogConnector.create(config(polaris));
+
+      assertEquals("polaris", connector.name());
+      assertEquals(
+          "client-id",
+          polaris.requests("POST", PolarisClient.TOKEN_PATH).get(0).form().get("client_id"));
+      assertEquals(
+          List.of("server-token", "service-admin-token"),
+          polaris.requests("GET", TOKEN_CHECK).stream().map(Request::bearerToken).toList());
+    }
+  }
+
+  @Test
+  void startsWhenPolarisWontIssueATokenOfARoleItsPrincipalDoesNotHold() {
+    try (FakePolaris polaris = new FakePolaris()) {
+      polaris.on(
+          "POST",
+          PolarisClient.TOKEN_PATH,
+          request ->
+              SERVICE_ADMIN.equals(request.form().get("scope"))
+                  ? Reply.oauthError(400, "invalid_scope")
+                  : Reply.ok(PolarisResponses.token("server-token", 3600)));
+      polaris.on("GET", TOKEN_CHECK, Reply.error(403, "ForbiddenException"));
+
+      assertEquals("polaris", PolarisCatalogConnector.create(config(polaris)).name());
+    }
+  }
+
+  @Test
+  void refusesToStartWithARoleThatCanManagePolaris() {
+    try (FakePolaris polaris = new FakePolaris()) {
+      // Polaris answers with the role itself to a token whose role may read it.
+      servePolaris(
+          polaris, Reply.ok("{\"name\": \"service_admin\", \"properties\": {}}"), Reply.ok("{}"));
+
+      CatalogException refused =
+          assertThrows(
+              CatalogException.class, () -> PolarisCatalogConnector.create(config(polaris)));
+      assertEquals(
+          "the principal role in catalog.polaris.scope can manage Polaris; the OpenSharing"
+              + " server's role must only read the tables it shares",
+          refused.getMessage());
+    }
+  }
+
+  @Test
+  void refusesToStartWhenSomethingOtherThanPolarisAnswersTheTokenCheck() {
+    try (FakePolaris polaris = new FakePolaris()) {
+      servePolaris(polaris, Reply.ok("{}"), Reply.ok("{}"));
+
+      CatalogException refused =
+          assertThrows(
+              CatalogException.class, () -> PolarisCatalogConnector.create(config(polaris)));
+      assertEquals("Polaris answered GET " + TOKEN_CHECK + " with 200", refused.getMessage());
+    }
+  }
+
+  @Test
+  void refusesToStartWhenPolarisAcceptsTheServersTokenScopedToTheServiceAdminRole() {
+    try (FakePolaris polaris = new FakePolaris()) {
+      servePolaris(
+          polaris, Reply.error(403, "ForbiddenException"), Reply.error(403, "ForbiddenException"));
+
+      CatalogException refused =
+          assertThrows(
+              CatalogException.class, () -> PolarisCatalogConnector.create(config(polaris)));
+      assertTrue(
+          refused.getMessage().startsWith("Polaris accepted the OpenSharing server's token scoped"),
+          refused.getMessage());
+    }
+  }
+
+  @Test
+  void failsToStartWhenPolarisCannotCheckTheServersToken() {
+    try (FakePolaris polaris = new FakePolaris()) {
+      servePolaris(polaris, Reply.error(503, "ServiceUnavailableException"), Reply.ok("{}"));
+
+      CatalogException failed =
+          assertThrows(
+              CatalogException.class, () -> PolarisCatalogConnector.create(config(polaris)));
+      assertEquals(
+          "Polaris answered GET " + TOKEN_CHECK + " with 503 ServiceUnavailableException",
+          failed.getMessage());
+    }
+  }
+
+  @Test
+  void failsToStartWhenPolarisRefusesTheServersCredentials() {
+    try (FakePolaris polaris = new FakePolaris()) {
+      polaris.on("POST", PolarisClient.TOKEN_PATH, Reply.oauthError(401, "unauthorized_client"));
+
+      PolarisConfig config =
+          PolarisConfig.from(properties("catalog.polaris.uri", polaris.uri().toString()));
+      assertEquals(
+          401,
+          assertThrows(PolarisException.class, () -> PolarisCatalogConnector.create(config))
+              .status());
+    }
+  }
+
+  @Test
+  void failsToStartWhenPolarisRejectsTheServersToken() {
+    // Polaris issues a token for a role its principal doesn't hold, and rejects it when it's used.
+    try (FakePolaris polaris = new FakePolaris()) {
+      polaris.on("POST", PolarisClient.TOKEN_PATH, Reply.ok(PolarisResponses.token("t1", 3600)));
+      polaris.on("GET", TOKEN_CHECK, Reply.error(401, "NotAuthorizedException"));
+
+      PolarisConfig config =
+          PolarisConfig.from(properties("catalog.polaris.uri", polaris.uri().toString()));
+      CatalogException failed =
+          assertThrows(CatalogException.class, () -> PolarisCatalogConnector.create(config));
+      assertEquals(
+          "Polaris rejected the OpenSharing server's token: its principal must hold the principal"
+              + " role in catalog.polaris.scope",
+          failed.getMessage());
+    }
+  }
+
+  /**
+   * Answers the server's token requests by their scope, and the token check with {@code
+   * serverCheck} for the server's token and {@code serviceAdminCheck} for its service admin one.
+   */
+  private static void servePolaris(
+      FakePolaris polaris, Reply serverCheck, Reply serviceAdminCheck) {
+    polaris.on(
+        "POST",
+        PolarisClient.TOKEN_PATH,
+        request ->
+            Reply.ok(
+                PolarisResponses.token(
+                    SERVICE_ADMIN.equals(request.form().get("scope"))
+                        ? "service-admin-token"
+                        : "server-token",
+                    3600)));
+    polaris.on(
+        "GET",
+        TOKEN_CHECK,
+        request -> "server-token".equals(request.bearerToken()) ? serverCheck : serviceAdminCheck);
+  }
+
+  private static PolarisConfig config(FakePolaris polaris) {
+    return PolarisConfig.from(properties("catalog.polaris.uri", polaris.uri().toString()));
   }
 
   /** The required settings, with {@code overrides} on top. */
