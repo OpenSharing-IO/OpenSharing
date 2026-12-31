@@ -1,0 +1,45 @@
+from abc import ABC, abstractmethod
+from os import PathLike
+from types import TracebackType
+
+from .errors import OpenSharingError
+from .models import Page, PageRequest, Share
+from .options import ClientOptions
+
+
+class OpenSharingClient(ABC):
+    """Recipient discovery contract. Construct the REST client with from_profile()."""
+
+    @classmethod
+    def from_profile(
+        cls, path: str | PathLike[str], *, options: ClientOptions | None = None
+    ) -> "OpenSharingClient":
+        from ._internal.rest_client import _RestOpenSharingClient
+
+        return _RestOpenSharingClient.from_profile(path, options=options)
+
+    @abstractmethod
+    def list_shares(self, page_request: PageRequest) -> Page[Share]:
+        """Return one page of shares visible to the recipient."""
+
+    @abstractmethod
+    def close(self) -> None:
+        """Call after all operations finish; do not overlap calls to close."""
+
+    def __enter__(self) -> "OpenSharingClient":
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        if exc_type is None:
+            self.close()
+        else:
+            try:
+                self.close()
+            except OpenSharingError:
+                # Preserve the block's exception; explicit close can retry cleanup.
+                pass

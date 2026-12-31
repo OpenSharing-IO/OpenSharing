@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "opensharing-client"
+version = "0.1.0.dev0"
+description = "Recipient client for the OpenSharing protocol"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = ["requests>=2.32.5"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.urls]
+Repository = "https://github.com/OpenSharing-IO/OpenSharing"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+opensharing = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
