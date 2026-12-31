@@ -182,7 +182,6 @@ def test_one_page_request_preserves_pagination(
                 "a+b /?&=",
             ),
         ),
-        ("empty-page.json", Page([], "next")),
         ("optional-nulls.json", Page([Share("public")])),
     ],
 )

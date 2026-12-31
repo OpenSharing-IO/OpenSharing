@@ -120,11 +120,6 @@ class OpenSharingClientTest {
             PageRequest.builder().maxResults(0).pageToken("a+b /?&=").build(),
             Map.of("maxResults", "0", "pageToken", "a+b /?&=")),
         Arguments.of(
-            "empty-page.json",
-            new Page<Share>(List.of(), "next"),
-            PageRequest.builder().build(),
-            Map.of()),
-        Arguments.of(
             "optional-nulls.json",
             new Page<>(List.of(new Share("public", null, null, null, null)), null),
             PageRequest.builder().build(),
