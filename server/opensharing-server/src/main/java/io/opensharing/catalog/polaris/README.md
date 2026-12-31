@@ -6,10 +6,12 @@ their Polaris tokens and share the tables Polaris lets them read. Recipients rea
 through the share's Iceberg REST catalog, or with temporary table credentials, with no Polaris
 account of their own.
 
-> **Status:** new. The connector follows the source of Polaris 1.9.1, and its tests run against a
-> fake Polaris; it hasn't yet been run against a Polaris server. An integration test against a
-> Polaris container is tracked in
-> [#273](https://github.com/OpenSharing-IO/OpenSharing/issues/273).
+> **Status:** new. Its unit tests run against a fake Polaris. `PolarisContainerTest` also runs it
+> against Apache Polaris 1.10.0 in a container, with [floci](https://github.com/floci-io/floci)
+> standing in for S3, STS and IAM; it needs Docker, and is skipped without it. That test makes the
+> Polaris calls in steps 2 to 4 below, runs the OpenSharing server on that Polaris, makes step 6's
+> provider calls, and reads the shared table as the recipient through the share's Iceberg REST
+> catalog and temporary table credentials. Step 7's Spark client hasn't been run against it.
 
 - [How it works](#how-it-works)
 - [Run OpenSharing with Polaris](#run-opensharing-with-polaris)
@@ -135,8 +137,8 @@ A table that keeps files outside its location, through `write.data.path` or
 
 You need:
 
-- a Polaris 1.9 server whose realm issues its own tokens: `polaris.authentication.type` is
-  `internal`, the default, or `mixed`;
+- a Polaris 1.10 server, the release the tests run against, whose realm issues its own tokens:
+  `polaris.authentication.type` is `internal`, the default, or `mixed`;
 - a Polaris catalog whose storage Polaris can vend credentials for, such as S3 through an IAM role;
   this guide calls it `sales`, with a table `marketing.campaigns`;
 - Java 17 and Maven, to build the server, and `curl` and `jq` for the commands below.
@@ -335,8 +337,9 @@ as `CATALOG_POLARIS_CLIENT_SECRET` for `catalog.polaris.client-secret`.
 
 - **Iceberg tables only.** Polaris's tables have no Delta log, so Delta Sharing clients can list a
   shared table but not query it. Polaris can register a Delta table as a generic table, but Polaris
-  1.9 doesn't vend credentials for those.
-- **No volumes**, which Polaris 1.9 has nothing to map to.
+  1.10 doesn't vend credentials for those.
+- **No volumes**, which Polaris 1.10 has nothing to map to: its directories API is still in
+  development.
 - **Provider tokens Polaris issues only.** A realm that authenticates only through an external
   identity provider has no token endpoint for the server's token or the role check, and its tokens
   carry no `principalId`.
