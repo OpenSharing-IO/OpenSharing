@@ -2,7 +2,7 @@
 
 Python 3.10+. Import public types from `opensharing`.
 Supports profile-based initialization, share lookup, one-page discovery of shares,
-schemas, tables, and volumes, and close for issue [#253].
+schemas, tables, and volumes, temporary volume credentials, and close for issue [#253].
 Subclass the public `OpenSharingClient` abstract base class to supply a test double;
 `from_profile` creates the internal REST implementation.
 This API is unreleased. Independent implementations must implement new abstract
@@ -31,7 +31,25 @@ or `list_all_assets(AssetType.VOLUME, "sales", page_request)`. Both return one
 `get_asset(asset_type, share, schema, name)` returns a `Table` or `Volume` directly.
 Table metadata preserves formats, access modes, locations, and identifiers;
 Volume includes its storage location. Omitted optional fields remain None.
-These operations retrieve metadata; credential vending and storage reads are separate.
+
+Obtain temporary volume credentials from a discovered `Volume`:
+
+```python
+from opensharing import AssetType, OpenSharingClient, Volume
+
+with OpenSharingClient.from_profile("recipient.share") as client:
+    volume = client.get_asset(AssetType.VOLUME, "sales", "raw", "images")
+    assert isinstance(volume, Volume)
+    credentials = client.volume(volume).generate_temporary_volume_credentials()
+    # Pass the location and provider credentials to your storage integration.
+```
+
+The volume facade shares the parent's authentication, transport, and lifecycle.
+Every credential call requests a fresh set; the integration handles storage reads,
+caching, and refresh using `expiration_time` (epoch milliseconds). Credential POSTs
+use the same bounded retries as discovery GETs: up to four attempts with 1/2/4-second
+waits for HTTP 429/5xx and eligible network failures. A lost response can cause another
+credential set to be issued. Credential objects redact their string representations.
 
 Initialization validates the local profile and creates a reusable HTTP session without connecting.
 Concurrent requests share a Requests Session and rely on Requests/urllib3 connection

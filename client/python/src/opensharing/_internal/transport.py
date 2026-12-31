@@ -51,6 +51,18 @@ class Transport:
         query: Mapping[str, str | int],
         decode: Callable[[object], T],
     ) -> T:
+        return self._request("GET", segments, query, decode)
+
+    def post(self, segments: Sequence[str], decode: Callable[[object], T]) -> T:
+        return self._request("POST", segments, {}, decode)
+
+    def _request(
+        self,
+        method: str,
+        segments: Sequence[str],
+        query: Mapping[str, str | int],
+        decode: Callable[[object], T],
+    ) -> T:
         url = (
             self._profile.endpoint + "/" + "/".join(quote(s, safe="") for s in segments)
         )
@@ -62,7 +74,7 @@ class Transport:
             failure = None
             try:
                 request = requests.Request(
-                    "GET",
+                    method,
                     url,
                     params=query,
                     auth=self._auth,

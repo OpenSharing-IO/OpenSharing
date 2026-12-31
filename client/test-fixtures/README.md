@@ -23,6 +23,8 @@ when testing an installed Python wheel. The files are not SDK package data.
 | `http/schemas.json` | Preserve schema order, exact `name`/`share` strings, and the continuation token; ignore unknown fields. |
 | `http/tables.json` | Preserve optional table metadata, unknown format/access values, and absent versus empty arrays. |
 | `http/volumes.json` | Preserve required volume storage locations and optional identifiers. |
+| `http/credentials.json` | Unwrapped AWS, S3-compatible, Azure, GCP, and R2 credentials; retain every field and exact epoch-millisecond boundaries. |
+| `http/invalid-credential-responses.json` | Reject missing/ambiguous providers, malformed blocks, wrong scalar types, invalid Int64 expiration, and incomplete S3-compatible configuration without leaking secrets. |
 | `http/invalid-asset-responses.json` | Reject each type's malformed asset, whether returned directly or as a list item. |
 | `http/invalid-navigation-responses.json` | Each operation's HTTP 200 bodies must fail with `INVALID_RESPONSE`: missing envelopes/fields, null required values, and wrong types. |
 | `http/invalid-share-responses.json` | Each entry is an HTTP 200 body that must fail with `INVALID_RESPONSE`: malformed shapes, required nulls, and wrong types without coercion. |
