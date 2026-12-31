@@ -16,7 +16,7 @@ A profile file is a JSON file that contains the information for a recipient to a
 | endpoint                | The url of the sharing server.                                                                                                                                                                                                                                                                                               | [required] |
 | icebergEndpoint         | The url of the sharing server's Iceberg REST catalog endpoint. If provided, it must be `{endpoint}/iceberg`.                                                                                                                                                                                                                 | [optional] |
 | bearerToken             | The [bearer token](https://tools.ietf.org/html/rfc6750) to access the server.                                                                                                                                                                                                                                                | [required] |
-| expirationTime          | The expiration time of the bearer token in [ISO 8601 format](https://www.w3.org/TR/NOTE-datetime). This field is optional and if it is not provided, the bearer token can be seen as never expire.                                                                                                                           | [optional] |
+| expirationTime          | The bearer token's expiration time. If omitted, clients treat the token as non-expiring. See [Profile expiration](#profile-expiration) for its format and client compatibility rules. | [optional] |
 
 Example:
 
@@ -41,6 +41,18 @@ or
 ```
 
 OpenSharing servers that share tables in Iceberg format may optionally provide an `icebergEndpoint` in the profile file. If provided, it must be `{endpoint}/iceberg`. Clients must not assume `icebergEndpoint` is present and should handle its absence gracefully.
+
+### Profile expiration
+
+Providers supplying `expirationTime` must use an [RFC 3339 `date-time`](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6)
+string with uppercase `T` and `Z`. Clients must accept fractional seconds beyond
+their supported precision and may truncate excess digits for local expiration checks.
+
+For compatibility, clients must accept profiles with missing, null, or
+unrecognized string `expirationTime` values and skip local expiration checks for
+those values. This includes legacy forms and valid RFC 3339 timestamps that the
+client cannot parse, such as unsupported leap seconds. The server remains
+responsible for validating the bearer token.
 
 ## Names
 
