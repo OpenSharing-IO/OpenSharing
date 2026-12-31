@@ -3,7 +3,7 @@ from os import PathLike
 from types import TracebackType
 
 from .errors import OpenSharingError
-from .models import Page, PageRequest, Schema, Share
+from .models import Asset, AssetType, Page, PageRequest, Schema, Share
 from .options import ClientOptions
 
 
@@ -34,6 +34,33 @@ class OpenSharingClient(ABC):
         """Return one page of exposed schemas in the share.
 
         Follow next_page_token even when items is empty.
+        """
+
+    @abstractmethod
+    def list_assets(
+        self, asset_type: AssetType, share: str, schema: str, page_request: PageRequest
+    ) -> Page[Asset]:
+        """Return one schema's page, with Table/Volume items matching asset_type.
+
+        Follow next_page_token even when items is empty.
+        """
+
+    @abstractmethod
+    def list_all_assets(
+        self, asset_type: AssetType, share: str, page_request: PageRequest
+    ) -> Page[Asset]:
+        """Return one page across schemas, with Table/Volume items matching asset_type.
+
+        Follow next_page_token even when items is empty.
+        """
+
+    @abstractmethod
+    def get_asset(
+        self, asset_type: AssetType, share: str, schema: str, name: str
+    ) -> Asset:
+        """Return a Table or Volume, as selected by asset_type.
+
+        Missing or inaccessible assets raise OpenSharingError with server status and code.
         """
 
     @abstractmethod

@@ -1,10 +1,20 @@
 import json
+from dataclasses import replace
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
 
-from opensharing import OpenSharingClient, OpenSharingError, PageRequest, Schema, Share
+from opensharing import (
+    AssetType,
+    OpenSharingClient,
+    OpenSharingError,
+    PageRequest,
+    Schema,
+    Share,
+    Table,
+    Volume,
+)
 
 PROTOCOL = "/sdk-tests/open-sharing"
 
@@ -261,6 +271,184 @@ def test_navigation_preserves_invalid_bearer_error(shared_assets):
         with pytest.raises(OpenSharingError) as schema_error:
             client.list_schemas(shares[0].name, PageRequest())
         assert_server_error(schema_error.value, 401, "UNAUTHENTICATED")
+
+
+@pytest.fixture
+def discovery_assets(shared_assets, reference_server, shared_fixtures):
+    path, _profile, shares, _hidden = shared_assets
+    base, provider = reference_server
+    entries = json.loads((shared_fixtures / "integration/assets.json").read_text())
+    result = provider.patch(
+        base + f"/api/1.0/opensharing/provider/shares/{shares[0].name}",
+        headers={"Authorization": "Bearer alice-token"},
+        timeout=10,
+        json={
+            "updates": [
+                {
+                    "action": "ADD",
+                    "dataObject": {
+                        "name": e["source"],
+                        "type": e["type"],
+                        "sharedAs": e["schema"] + "." + e["name"],
+                    },
+                }
+                for e in reversed(entries)
+            ]
+        },
+    )
+    assert result.status_code == 200
+    expected = {kind: [] for kind in AssetType}
+    for e in entries:
+        kind = AssetType[e["type"]]
+        common = dict(
+            name=e["name"],
+            share=shares[0].name,
+            schema=e["schema"],
+            share_id=shares[0].id,
+            id=e["source"],
+        )
+        value = (
+            Table(
+                **common,
+                location=e["location"],
+                access_modes=tuple(e["accessModes"]),
+                format=tuple(e["format"]),
+            )
+            if kind is AssetType.TABLE
+            else Volume(**common, storage_location=e["storageLocation"])
+        )
+        expected[kind].append(value)
+    return path, shares, expected
+
+
+@pytest.mark.parametrize("asset_type", list(AssetType))
+def test_lists_assets_within_requested_schema_and_type(discovery_assets, asset_type):
+    path, shares, expected = discovery_assets
+    with OpenSharingClient.from_profile(path) as client:
+        page = client.list_assets(
+            asset_type, shares[0].name.upper(), "RAW", PageRequest()
+        )
+        assert page.items == tuple(a for a in expected[asset_type] if a.schema == "raw")
+        assert page.next_page_token is None
+
+
+@pytest.mark.parametrize("asset_type", list(AssetType))
+def test_lists_one_page_across_schemas_and_resumes(discovery_assets, asset_type):
+    path, shares, expected = discovery_assets
+    with OpenSharingClient.from_profile(path) as client:
+        first = client.list_all_assets(
+            asset_type, shares[0].name, PageRequest(max_results=2)
+        )
+        assert first.items == tuple(expected[asset_type][:2])
+        assert first.next_page_token
+        second = client.list_all_assets(
+            asset_type, shares[0].name, PageRequest(page_token=first.next_page_token)
+        )
+        assert second.items == tuple(expected[asset_type][2:])
+        assert second.next_page_token is None
+
+
+@pytest.mark.parametrize("asset_type", list(AssetType))
+def test_zero_asset_page_size_retains_scoped_and_share_continuation(
+    discovery_assets, asset_type
+):
+    path, shares, expected = discovery_assets
+    with OpenSharingClient.from_profile(path) as client:
+        for all_schemas in [False, True]:
+
+            def fetch(page):
+                return (
+                    client.list_all_assets(asset_type, shares[0].name, page)
+                    if all_schemas
+                    else client.list_assets(asset_type, shares[0].name, "raw", page)
+                )
+
+            first = fetch(PageRequest(max_results=0))
+            assert first.items == () and first.next_page_token
+            resumed = fetch(PageRequest(page_token=first.next_page_token))
+            assert resumed.items == tuple(
+                expected[asset_type]
+                if all_schemas
+                else [a for a in expected[asset_type] if a.schema == "raw"]
+            )
+            assert resumed.next_page_token is None
+
+
+@pytest.mark.parametrize("asset_type", list(AssetType))
+def test_gets_requested_asset_type_under_same_alias(discovery_assets, asset_type):
+    path, shares, expected = discovery_assets
+    listed = next(a for a in expected[asset_type] if a.name == "orders")
+    if isinstance(listed, Table):
+        listed = replace(listed, location=None, access_modes=None)
+    with OpenSharingClient.from_profile(path) as client:
+        assert (
+            client.get_asset(asset_type, shares[0].name.upper(), "RAW", "ORDERS")
+            == listed
+        )
+
+
+def test_gets_iceberg_metadata_without_inventing_listing_fields(discovery_assets):
+    path, shares, _expected = discovery_assets
+    with OpenSharingClient.from_profile(path) as client:
+        assert client.get_asset(
+            AssetType.TABLE, shares[0].name, "raw", "trips"
+        ) == Table(
+            "trips",
+            shares[0].name,
+            "raw",
+            None,
+            shares[0].id,
+            "main.lake.trips",
+            format=("iceberg",),
+        )
+
+
+def test_schema_with_only_tables_has_empty_volume_page(discovery_assets):
+    path, shares, _expected = discovery_assets
+    with OpenSharingClient.from_profile(path) as client:
+        page = client.list_assets(
+            AssetType.VOLUME, shares[0].name, "tableonly", PageRequest()
+        )
+        assert page.items == () and page.next_page_token is None
+
+
+@pytest.mark.parametrize("asset_type", list(AssetType))
+@pytest.mark.parametrize("operation", ["list", "all", "get"])
+def test_asset_errors_preserve_server_status_and_message(
+    shared_assets, asset_type, operation
+):
+    path, _profile, shares, hidden = shared_assets
+    share = shares[0].name
+    with OpenSharingClient.from_profile(path) as client:
+        with pytest.raises(OpenSharingError) as caught:
+            if operation == "list":
+                client.list_assets(asset_type, share, "missing", PageRequest())
+            elif operation == "all":
+                client.list_all_assets(asset_type, hidden, PageRequest())
+            else:
+                client.get_asset(asset_type, share, "raw", "missing")
+        assert_server_error(caught.value, 404, "RESOURCE_DOES_NOT_EXIST")
+        expected = (
+            f"share '{hidden}' does not exist"
+            if operation == "all"
+            else (
+                f"schema 'missing' does not exist in share '{share}'"
+                if operation == "list"
+                else f"{'table' if asset_type is AssetType.TABLE else 'volume'} 'raw.missing' does not exist in share '{share}'"
+            )
+        )
+        assert caught.value.message == expected
+
+
+@pytest.mark.parametrize("asset_type", list(AssetType))
+def test_invalid_asset_page_token_preserves_http_400(shared_assets, asset_type):
+    path, _profile, shares, _hidden = shared_assets
+    with OpenSharingClient.from_profile(path) as client:
+        with pytest.raises(OpenSharingError) as caught:
+            client.list_all_assets(
+                asset_type, shares[0].name, PageRequest(page_token="not-a-token")
+            )
+        assert_server_error(caught.value, 400, "INVALID_PARAMETER_VALUE")
 
 
 def assert_server_error(error, status, server_code):

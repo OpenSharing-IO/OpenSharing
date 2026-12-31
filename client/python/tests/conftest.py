@@ -7,11 +7,38 @@ import time
 
 import pytest
 import requests
+from unittest.mock import Mock
+
+from opensharing import OpenSharingClient
+from opensharing._internal.transport import Transport
 
 
 @pytest.fixture
 def shared_fixtures():
     return Path(__file__).resolve().parents[2] / "test-fixtures"
+
+
+@pytest.fixture
+def configured_client(shared_fixtures, monkeypatch):
+    session = requests.Session()
+    real_close = session.close
+    response = requests.Response()
+    response.status_code = 200
+    response._content = b'{"items":[]}'
+    response._content_consumed = True
+    response.close = Mock(wraps=response.close)
+    session.send = Mock(return_value=response)
+    session.close = Mock(wraps=real_close)
+    factory = Mock(return_value=session)
+    monkeypatch.setattr(
+        "opensharing._internal.rest_client.Transport",
+        lambda profile, options: Transport(profile, options, session_factory=factory),
+    )
+    client = OpenSharingClient.from_profile(shared_fixtures / "profiles/basic.json")
+    try:
+        yield client, session, factory
+    finally:
+        real_close()
 
 
 @pytest.fixture(scope="session")
@@ -32,7 +59,9 @@ def reference_server(tmp_path_factory):
         )
         configured = os.environ.get("OPENSHARING_SERVER_JAR")
         if not configured and len(jars) != 1:
-            pytest.fail("Build the reference server first, or set OPENSHARING_SERVER_JAR.")
+            pytest.fail(
+                "Build the reference server first, or set OPENSHARING_SERVER_JAR."
+            )
         jar = Path(configured).resolve() if configured else jars[0]
         java = shutil.which("java")
         assert java, "Java 17+ is required for reference-server tests."

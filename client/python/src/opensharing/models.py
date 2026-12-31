@@ -1,7 +1,8 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields
 from types import MappingProxyType
-from typing import Generic, TypeVar
+from typing import Generic, TypeAlias, TypeVar
+from enum import Enum
 
 T = TypeVar("T")
 
@@ -49,3 +50,45 @@ class Share:
 class Schema:
     name: str
     share: str
+
+
+class AssetType(Enum):
+    TABLE = "TABLE"
+    VOLUME = "VOLUME"
+
+
+@dataclass(frozen=True, slots=True)
+class Table:
+    """Shared table metadata; omitted optional fields remain None.
+
+    Readers use Delta for missing format and URL access for missing access_modes.
+    """
+
+    name: str
+    share: str
+    schema: str
+    location: str | None = None
+    share_id: str | None = None
+    id: str | None = None
+    auxiliary_locations: tuple[str, ...] | None = None
+    access_modes: tuple[str, ...] | None = None
+    format: tuple[str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        for field_name in ("auxiliary_locations", "access_modes", "format"):
+            value = getattr(self, field_name)
+            if value is not None:
+                object.__setattr__(self, field_name, tuple(value))
+
+
+@dataclass(frozen=True, slots=True)
+class Volume:
+    name: str
+    share: str
+    schema: str
+    storage_location: str
+    share_id: str | None = None
+    id: str | None = None
+
+
+Asset: TypeAlias = Table | Volume
