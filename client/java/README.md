@@ -1,0 +1,51 @@
+# OpenSharing Java client
+
+Java 17, Maven 3.9+. Public types are in `io.opensharing.client`.
+Supports profile-based initialization, one-page share discovery, and close for issue [#253].
+Implement the public `OpenSharingClient` interface to supply a test double;
+`fromProfile` creates the REST implementation.
+This API is unreleased. Independent implementations must implement new abstract
+operations as they are added.
+
+```java
+try (var client = OpenSharingClient.fromProfile(Path.of("recipient.share"))) {
+  var page = client.listShares(PageRequest.builder().maxResults(100).build());
+  for (var share : page.items()) {
+    System.out.println(share.name());
+  }
+}
+```
+
+Pass `page.nextPageToken()` in the next `PageRequest` to continue pagination.
+Initialization validates the local profile and creates a reusable HTTP client without connecting.
+Requests may run concurrently. Finish all operations before calling `close()` or
+leaving try-with-resources; do not call `close()` concurrently.
+Calls after close raise `IllegalStateException`.
+
+From the repository root:
+
+```sh
+mvn -B -ntp -f server/pom.xml -pl opensharing-server -am -DskipTests package
+mvn -B -ntp -f client/java/pom.xml verify
+bash client/java/check-package.sh
+```
+
+Timeouts are integer seconds: connect defaults to 10, read inactivity to 120.
+Both accept values from 1 through 2147483.
+Invalid caller arguments raise `IllegalArgumentException` or `NullPointerException`;
+profile and request failures use `OpenSharingException`.
+Profile syntax/validation failures use `INVALID_PROFILE`; file-access failures use `FILE_READ`.
+HTTP redirects surface as request errors; the profile must contain the final endpoint.
+Proxy and TLS configuration use standard JVM system properties.
+
+By default, integration tests start one reference server per run from
+`server/opensharing-server/target/opensharing-server-*-exec.jar` in a separate JVM.
+Set `OPENSHARING_SERVER_JAR` to select another executable JAR, or
+`OPENSHARING_SERVER_URL=http://127.0.0.1:8080` to reuse a running local server;
+the URL takes precedence. An external server must use the default local catalog
+and provider authentication, `-Dprotocol.base-path=/sdk-tests/open-sharing`, and
+a `server.public-url` matching that origin. Tests create uniquely named resources
+through the provider API and stop only servers they launch. No cloud credentials
+are needed.
+
+[#253]: https://github.com/OpenSharing-IO/OpenSharing/issues/253

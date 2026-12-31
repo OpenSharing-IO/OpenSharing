@@ -1,0 +1,167 @@
+name: Clients
+
+on:
+  pull_request:
+    paths:
+      - client/**
+      - server/**
+      - .github/workflows/client.yml
+      - LICENSE
+  push:
+    branches: [main]
+    paths:
+      - client/**
+      - server/**
+      - .github/workflows/client.yml
+      - LICENSE
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clients-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Reference server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      java: ${{ steps.clients.outputs.java }}
+      python: ${{ steps.clients.outputs.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Select client jobs
+        id: clients
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+          changed = ()
+          shared = os.environ["GITHUB_EVENT_NAME"] != "pull_request"
+          if not shared:
+              event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+              base = event["pull_request"]["base"]["sha"]
+              changed = subprocess.check_output(
+                  ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}...HEAD"]
+              ).decode().split("\0")
+              shared = any(
+                  path.startswith(("server/", "client/test-fixtures/"))
+                  or path in ("LICENSE", ".github/workflows/client.yml")
+                  for path in changed
+              )
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              for language, manifest in {"java": "pom.xml", "python": "pyproject.toml"}.items():
+                  present = Path("client", language, manifest).is_file()
+                  selected = present and (
+                      shared or any(path.startswith(f"client/{language}/") for path in changed)
+                  )
+                  print(f"{language}={str(selected).lower()}", file=output)
+          PY
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.clients.outputs.java == 'true' || steps.clients.outputs.python == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: server/**/pom.xml
+      - name: Build reference-server executable
+        if: steps.clients.outputs.java == 'true' || steps.clients.outputs.python == 'true'
+        run: |
+          mvn -B -ntp -f server/pom.xml -pl opensharing-server -am -DskipTests package
+          cp server/opensharing-server/target/*-exec.jar "$RUNNER_TEMP/opensharing-server.jar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.clients.outputs.java == 'true' || steps.clients.outputs.python == 'true'
+        with:
+          name: reference-server
+          path: ${{ runner.temp }}/opensharing-server.jar
+          if-no-files-found: error
+
+  java:
+    name: Java 17
+    needs: server
+    if: needs.server.outputs.java == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: client/java/pom.xml
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reference-server
+          path: ${{ runner.temp }}/reference-server
+      - name: Build and test
+        env:
+          OPENSHARING_SERVER_JAR: ${{ runner.temp }}/reference-server/opensharing-server.jar
+        run: |
+          mkdir -p "$RUNNER_TEMP/java-tests"
+          mvn -B -ntp -f client/java/pom.xml -DargLine="-Djava.io.tmpdir=$RUNNER_TEMP/java-tests" verify
+      - name: Verify SDK runtime package
+        if: hashFiles('client/java/check-package.sh') != ''
+        run: bash client/java/check-package.sh
+      - name: Upload Java test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: java-test-diagnostics
+          path: |
+            client/java/target/surefire-reports/
+            ${{ runner.temp }}/java-tests/**/server.log
+          if-no-files-found: ignore
+
+  python:
+    name: Python ${{ matrix.python-version }}
+    needs: server
+    if: needs.server.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.14"]
+    defaults:
+      run:
+        working-directory: client/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: client/python/pyproject.toml
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reference-server
+          path: ${{ runner.temp }}/reference-server
+      - name: Build wheel
+        run: python -m pip wheel --wheel-dir dist .
+      - name: Install wheel and test dependencies
+        run: |
+          wheels=(dist/opensharing_client-*.whl)
+          python -m pip install "${wheels[0]}[test]"
+      - name: Test installed package
+        env:
+          OPENSHARING_SERVER_JAR: ${{ runner.temp }}/reference-server/opensharing-server.jar
+        run: python -m pytest --basetemp="$RUNNER_TEMP/python-tests"
+      - name: Upload Python test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-test-diagnostics-${{ matrix.python-version }}
+          path: ${{ runner.temp }}/python-tests/**/server.log
+          if-no-files-found: ignore
