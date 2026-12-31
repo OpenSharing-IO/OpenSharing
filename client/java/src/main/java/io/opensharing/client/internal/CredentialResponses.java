@@ -41,6 +41,7 @@ public final class CredentialResponses {
     if (aws != null
         && aws.s3Endpoint() != null
         && (aws.s3Region() == null || aws.s3PathStyleAccess() == null)) throw invalid();
+    if (aws != null && aws.s3Endpoint() == null && aws.s3PathStyleAccess() != null) throw invalid();
     return value;
   }
 

@@ -45,6 +45,10 @@ public interface OpenSharingClient extends AutoCloseable {
    */
   Asset getAsset(AssetType type, String share, String schema, String name);
 
+  /**
+   * Returns a facade without HTTP; rejects null, empty, "." and ".." share/schema/name values.
+   * The facade shares this client's transport/lifecycle; closed clients raise {@link IllegalStateException}.
+   */
   VolumeClient volume(Volume volume);
 
   /** Call after all operations finish; do not overlap calls to close. */

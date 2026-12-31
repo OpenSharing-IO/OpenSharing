@@ -76,6 +76,21 @@ class VolumeClientTest {
                 null,
                 1900000000123L)),
         Arguments.of(
+            "AWS_REGION",
+            new TemporaryCredentials(
+                "s3://bucket/root/",
+                new AwsTempCredentials(
+                    "TEST_SECRET_ACCESS",
+                    "TEST_SECRET_KEY",
+                    "TEST_SECRET_SESSION",
+                    null,
+                    "us-west-2",
+                    null),
+                null,
+                null,
+                null,
+                1900000000123L)),
+        Arguments.of(
             "S3_COMPAT",
             new TemporaryCredentials(
                 "s3://bucket/root/",
