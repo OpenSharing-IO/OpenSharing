@@ -29,6 +29,7 @@ import java.util.TreeSet;
 final class PolarisClient {
 
   static final String CATALOG_API = "/api/catalog/v1";
+  static final String MANAGEMENT_API = "/api/management/v1";
   static final String TOKEN_PATH = CATALOG_API + "/oauth/tokens";
 
   private static final String REALM_HEADER = "Polaris-Realm";
@@ -115,6 +116,14 @@ final class PolarisClient {
         vended(body.get("storage-credentials"), "GET " + path));
   }
 
+  /** Polaris's answer to {@code GET path} with {@code token}, whatever its status. */
+  Answer get(String path, String token) {
+    HttpResponse<String> response = send(request(path, token).GET().build(), "GET " + path);
+    int status = response.statusCode();
+    String name = status / 100 == 2 ? errorBody(response).path("name").asText(null) : null;
+    return new Answer(status, errorType(response), name);
+  }
+
   /**
    * A token Polaris issued.
    *
@@ -129,6 +138,15 @@ final class PolarisClient {
       return "AccessToken[redacted, expiresIn=" + expiresIn + "]";
     }
   }
+
+  /**
+   * Polaris's answer to a request.
+   *
+   * @param errorType Polaris's name for the error, such as {@code ForbiddenException}; null without
+   *     one
+   * @param name the {@code name} of the entity a successful answer is; null without one
+   */
+  record Answer(int status, String errorType, String name) {}
 
   /**
    * What Polaris's loadTable returns.

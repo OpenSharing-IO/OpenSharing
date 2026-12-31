@@ -1,6 +1,6 @@
 package io.opensharing.catalog.polaris;
 
-/** Bodies of the responses a fake Polaris answers with, as Polaris 1.9 writes them. */
+/** Bodies of the responses a fake Polaris answers with, as Polaris 1.10 writes them. */
 final class PolarisResponses {
 
   static final String TABLE_UUID = "1e8a2f3c-9b4d-4c3e-8f21-6f0d3a7b9c10";

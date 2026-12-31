@@ -19,6 +19,7 @@ import io.opensharing.catalog.polaris.PolarisClient.LoadedTable;
 import io.opensharing.exception.AssetAccessDeniedException;
 import io.opensharing.exception.AssetNotFoundException;
 import io.opensharing.exception.CatalogAuthenticationException;
+import io.opensharing.exception.CatalogAuthorizationException;
 import io.opensharing.exception.CatalogException;
 import io.opensharing.exception.UnsupportedAssetTypeException;
 import java.util.List;
@@ -32,10 +33,11 @@ import org.slf4j.LoggerFactory;
  * Shares the Iceberg tables of an Apache Polaris server. A table's full name is {@code
  * catalog.namespace.table}: the Polaris catalog, the levels of its namespace, then the table.
  *
- * <p>A call that carries the caller's Polaris token, as a provider's own request does, runs as the
- * caller. Any other runs as the server's own principal, whose token comes from client credentials:
- * Polaris has no way for one principal to act as another, so every call made for a recipient, which
- * names the share's owner and no token, runs as the server. Recipients' credentials are only ever
+ * <p>A provider adding a table, whose request carries their Polaris token, has their access to it
+ * checked with that token. Every other call, and the load whose result is used, runs as the
+ * server's own principal, whose token comes from client credentials: Polaris has no way for one
+ * principal to act as another, so every call made for a recipient, which names the share's owner
+ * and no token, runs as the server. Recipients' credentials are only ever
  * vended to the server's token, never to a provider's. They can only read because the server's
  * role can only read: Polaris vends credentials that can write to a token whose roles may write,
  * and the connector can't see the role's grants, so the role must hold neither {@code
@@ -58,12 +60,54 @@ public final class PolarisCatalogConnector implements CatalogConnector {
   /** The table property that puts an Iceberg table's metadata somewhere other than its location. */
   private static final String METADATA_PATH_PROPERTY = "write.metadata.path";
 
+  /** The principal role that may manage Polaris. */
+  private static final String SERVICE_ADMIN = "service_admin";
+
+  /**
+   * What a token is tried on to see whether Polaris accepts it: Polaris answers reading the service
+   * admin role with that role, or a 403 from its authorizer, for any principal it accepts.
+   */
+  private static final String TOKEN_CHECK =
+      PolarisClient.MANAGEMENT_API + "/principal-roles/" + SERVICE_ADMIN;
+
+  /** How Polaris's authorizer names its refusal of a principal it authenticated. */
+  private static final String FORBIDDEN = "ForbiddenException";
+
+  /** The scope of a token of all of its principal's roles. */
+  private static final String ALL_ROLES = "PRINCIPAL_ROLE:ALL";
+
   private final PolarisClient polaris;
   private final PolarisAccessToken serverToken;
+  private final String providerRole;
 
-  PolarisCatalogConnector(PolarisClient polaris, PolarisAccessToken serverToken) {
+  /**
+   * @param providerRole the principal role a provider's token may name instead of all of its
+   *     principal's roles, or null to accept only a token of all of them
+   */
+  PolarisCatalogConnector(
+      PolarisClient polaris, PolarisAccessToken serverToken, String providerRole) {
+    if (providerRole != null) {
+      requireOneRole(providerRole, "the Polaris provider role");
+    }
     this.polaris = polaris;
     this.serverToken = serverToken;
+    this.providerRole = providerRole;
+  }
+
+  /**
+   * Fails unless {@code role} names one principal role other than {@code ALL}, which means all of a
+   * principal's roles: a token scoped to it would be accepted for anyone.
+   */
+  private static void requireOneRole(String role, String what) {
+    if (role == null || !PolarisAccessToken.isOneRole(scopeOf(role))) {
+      throw new IllegalArgumentException(
+          what + " must name one principal role, other than ALL; got '" + role + "'");
+    }
+  }
+
+  /** The scope of a token of {@code role} alone. */
+  private static String scopeOf(String role) {
+    return "PRINCIPAL_ROLE:" + role;
   }
 
   @Override
@@ -155,11 +199,80 @@ public final class PolarisCatalogConnector implements CatalogConnector {
     return PolarisStorageCredentials.from(loaded.storageCredentials(), loaded.config(), location);
   }
 
-  /** Not implemented yet; nothing calls it until the server builds this connector. */
+  /**
+   * The provider whose Polaris token {@code auth} carries, as Polaris knows them: their principal's
+   * id and name. Polaris must accept the token, which must carry all of its principal's roles or
+   * name the provider role: what a provider does to what they own checks no role, so a token
+   * narrowed to other roles, such as one handed to a job, would otherwise act as its owner in full.
+   * Polaris has no sharing privileges, and none maps to a principal role yet, so every privilege is
+   * refused and no provider is an admin.
+   */
   @Override
   public UserContext authorize(AuthContext auth, Privilege privilege) {
-    throw new UnsupportedOperationException(
-        "the " + NAME + " catalog does not authorize providers yet");
+    String token = callerToken(auth);
+    if (token == null) {
+      throw new CatalogAuthenticationException("missing bearer token");
+    }
+    // Read before Polaris is asked, so a token it didn't issue costs no call; trusted only once
+    // Polaris accepts the token.
+    PolarisTokenClaims claims =
+        PolarisTokenClaims.of(token)
+            .orElseThrow(
+                () ->
+                    new CatalogAuthenticationException(
+                        "the bearer token is not one Polaris issued, which names its principal"));
+    if (!accepts(token)) {
+      throw new CatalogAuthenticationException("invalid bearer token");
+    }
+    requireProviderScope(claims);
+    if (privilege != null) {
+      throw new CatalogAuthorizationException(
+          "user '" + claims.principalName() + "' does not hold " + privilege);
+    }
+    return new UserContext(
+        Long.toString(claims.principalId()), token, claims.principalName(), false);
+  }
+
+  /**
+   * Fails unless the token whose {@code claims} Polaris has just accepted carries all of its
+   * principal's roles, or the provider role among others. Polaris accepts a token naming a role
+   * only when its principal holds the role, so naming the provider role proves that they hold it.
+   */
+  private void requireProviderScope(PolarisTokenClaims claims) {
+    List<String> scopes =
+        claims.scope() == null ? List.of() : List.of(claims.scope().trim().split("\\s+"));
+    if (scopes.contains(ALL_ROLES)
+        || (providerRole != null && scopes.contains(scopeOf(providerRole)))) {
+      return;
+    }
+    throw new CatalogAuthorizationException(
+        "user '"
+            + claims.principalName()
+            + "' must use a token issued with scope "
+            + ALL_ROLES
+            + (providerRole == null ? "" : ", or one that includes " + scopeOf(providerRole)));
+  }
+
+  /**
+   * Whether Polaris accepts {@code token}. Only Polaris's answers are taken as proof that it did:
+   * the service admin role itself, or a 403 from its authorizer, which names itself. A 200 with
+   * anything else, as something other than Polaris at its address might answer, proves nothing.
+   */
+  private boolean accepts(String token) {
+    PolarisClient.Answer answer = polaris.get(TOKEN_CHECK, token);
+    if ((answer.status() == 200 && SERVICE_ADMIN.equals(answer.name()))
+        || (answer.status() == 403 && FORBIDDEN.equals(answer.errorType()))) {
+      return true;
+    }
+    if (answer.status() == 401) {
+      return false;
+    }
+    throw new CatalogException(
+        "Polaris answered GET "
+            + TOKEN_CHECK
+            + " with "
+            + answer.status()
+            + (answer.errorType() == null ? "" : " " + answer.errorType()));
   }
 
   /** The table {@code asset} names; a name other than {@code catalog.namespace.table} has none. */
