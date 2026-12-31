@@ -12,13 +12,16 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.type.LogicalType;
 import io.opensharing.client.OpenSharingException;
 import io.opensharing.client.Page;
+import io.opensharing.client.Schema;
 import io.opensharing.client.Share;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
-public final class ShareResponses {
-  private static final ObjectReader READER;
+public final class DiscoveryResponses {
+  private static final ObjectReader SHARE;
+  private static final ObjectReader SHARES;
+  private static final ObjectReader SCHEMAS;
 
   static {
     var mapper =
@@ -33,18 +36,38 @@ public final class ShareResponses {
                         .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail))
             .addMixIn(Page.class, PageMixin.class)
             .addMixIn(Share.class, ShareMixin.class)
+            .addMixIn(Schema.class, SchemaMixin.class)
             .build();
-    READER =
+    SHARE = mapper.readerFor(Share.class);
+    SHARES =
         mapper.readerFor(mapper.getTypeFactory().constructParametricType(Page.class, Share.class));
+    SCHEMAS =
+        mapper.readerFor(mapper.getTypeFactory().constructParametricType(Page.class, Schema.class));
   }
 
-  private ShareResponses() {}
+  private DiscoveryResponses() {}
 
-  public static Page<Share> decode(JsonNode data) {
-    if (data == null || data.isNull()) throw invalid();
+  public static Share share(JsonNode data) {
+    return read(SHARE, data == null ? null : data.get("share"));
+  }
+
+  public static Page<Share> shares(JsonNode data) {
+    return page(SHARES, data);
+  }
+
+  public static Page<Schema> schemas(JsonNode data) {
+    return page(SCHEMAS, data);
+  }
+
+  private static <T> Page<T> page(ObjectReader reader, JsonNode data) {
+    Page<T> page = read(reader, data);
+    return "".equals(page.nextPageToken()) ? new Page<>(page.items(), null) : page;
+  }
+
+  private static <T> T read(ObjectReader reader, JsonNode data) {
+    if (data == null || !data.isObject()) throw invalid();
     try {
-      Page<Share> page = READER.readValue(data);
-      return "".equals(page.nextPageToken()) ? new Page<>(page.items(), null) : page;
+      return reader.readValue(data);
     } catch (IOException e) {
       throw invalid();
     }
@@ -64,8 +87,18 @@ public final class ShareResponses {
     abstract Map<String, String> properties();
   }
 
+  private abstract static class SchemaMixin {
+    @JsonProperty(required = true)
+    @JsonSetter(nulls = Nulls.FAIL)
+    abstract String name();
+
+    @JsonProperty(required = true)
+    @JsonSetter(nulls = Nulls.FAIL)
+    abstract String share();
+  }
+
   private static OpenSharingException invalid() {
     return new OpenSharingException(
-        "INVALID_RESPONSE", "Invalid OpenSharing share-list response.", null, 200, null);
+        "INVALID_RESPONSE", "Invalid OpenSharing discovery response.", null, 200, null);
   }
 }

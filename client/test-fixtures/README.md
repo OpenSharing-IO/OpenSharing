@@ -19,6 +19,9 @@ when testing an installed Python wheel. The files are not SDK package data.
 | `http/shares.json` | Preserve share order, all metadata, and the opaque continuation token; ignore unknown fields. |
 | `http/empty-page.json` | Return empty items and preserve the continuation token. |
 | `http/optional-nulls.json` | Return the share; optional null metadata and continuation token are absent. |
+| `http/get-share.json` | Unwrap `share`; preserve all known metadata and properties, ignoring unknown fields. |
+| `http/schemas.json` | Preserve schema order, exact `name`/`share` strings, and the continuation token; ignore unknown fields. |
+| `http/invalid-navigation-responses.json` | Each operation's HTTP 200 bodies must fail with `INVALID_RESPONSE`: missing envelopes/fields, null required values, and wrong types. |
 | `http/invalid-share-responses.json` | Each entry is an HTTP 200 body that must fail with `INVALID_RESPONSE`: malformed shapes, required nulls, and wrong types without coercion. |
 | `http/forbidden.json` | HTTP 403: SDK `SERVER_ERROR`, server `PERMISSION_DENIED`, message `Access denied`. |
 | `http/unfamiliar-error.json` | HTTP 403: retain the unfamiliar error code and message; ignore extra fields. |
